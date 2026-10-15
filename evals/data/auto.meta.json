@@ -1,0 +1,15 @@
+{
+  "seed": 20261015,
+  "generated_at": "2026-10-15T03:39:48+00:00",
+  "snapshot": {
+    "advisories": 43091,
+    "newest_modified": "2026-10-14T11:11:02.670615+00:00"
+  },
+  "counts": {
+    "cwe": 500,
+    "version-in": 500,
+    "version-out": 500,
+    "package-below": 500
+  },
+  "synthetic_versions": 140
+}

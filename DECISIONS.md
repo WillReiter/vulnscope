@@ -54,3 +54,14 @@ The run-by-run history is in `evals/smoke/RUNS.md`.
 - **A smoke citation only counts if it names a retrieved advisory (by ID or alias).** Under the old rule ("any ID that exists in the database"), an answer passed by repeating the CVE from the question. The stricter rule matches what the checkpoint is meant to show: answers are grounded in what was retrieved.
 - **Expected-ID matching follows aliases.** GHSA and PYSEC copies of the same advisory are separate rows (see Ingest), so a match on either counts.
 - **Smoke outputs are never edited after a run.** When a later fix shows an earlier score was wrong, the correction goes in `RUNS.md`. That keeps the history intact for the write-up.
+
+## 2026-10-15 · Auto-graded eval set (`evals/generate.py`, `api/versions.py`)
+
+- **2,000 items in four slices of 500**: `cwe`, `version-in`, `version-out` and `package-below`. Every expected answer is computed from the tables, never by a model. The output is reproducible: the same seed and the same snapshot produce a byte-identical file, and each slice has its own random generator so resizing one doesn't reshuffle the others. `auto.meta.json` records the seed and the snapshot.
+- **Version comparison lives in `api/versions.py`**: semver precedence for npm, PEP 440 for PyPI. Other ecosystems raise an error instead of guessing. The eval's ground truth needs it now, and Phase 3's `version_in_range` and the Phase 4 agent will reuse it.
+- **Version questions are npm and PyPI only, split 250/250 pairs.** Left alone, PyPI's roughly 2× larger share of ranges would have dominated. Each pair asks about versions just inside and just outside one range edge: the fix version (outside), the release before it (inside), or the `introduced` version and the release before that.
+- **Boundary versions are real releases when possible**: OSV's enumerated version lists plus every range bound any advisory mentions. Only when none exists is a patch-level neighbor made up (e.g. 11.8.5 → 11.8.4). Those items are flagged `synthetic_version` (140 of 1,000) so they can be scored separately. npm records almost never list versions, so most of the synthetic items are npm.
+- **Questions name the CVE when there is one**, since that's how people ask. Answers and source IDs cover every duplicate record of that vulnerability (e.g. a GHSA record and its PYSEC copy), joined through shared aliases.
+- **Items skipped as ambiguous**: open-ended ranges (whether a version is affected depends on releases we can't see), cases where duplicate records disagree about a version, and npm prerelease neighbors.
+- **`package-below`** asks which advisories reach below a real fix version, for packages with 2–12 advisory groups. A range qualifies when it starts below the version. The answer is a set of advisory groups, so citing either copy of a duplicate counts.
+- A hand check of six items across all slices and both ecosystems against the raw `affected` and `cwe_map` rows matched 6/6.
