@@ -34,3 +34,8 @@ without asking.
 - `/usr/local/bin/git` and `/usr/local/bin/brew` are broken Intel installs. Run tools that
   shell out to git (pre-commit) with `PATH=/usr/bin:$PATH`, and use `/opt/homebrew/bin/brew`.
 - 16 GB RAM: local models stay around 8B.
+
+## Git
+
+- Don't add `Co-Authored-By: Claude` or any other Claude attribution to commit messages or PR
+  descriptions. Commits are authored by the repo owner only.
