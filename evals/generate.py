@@ -65,6 +65,14 @@ class Groups:
             members[find(adv_id)].append(adv_id)
         self.aliases = dict(rows)
         self.of = {i: sorted(m) for m in members.values() for i in m}
+        # Any advisory ID or alias -> its group, for mapping cited IDs (often CVEs) to groups.
+        self.by_name = {}
+        for adv_id, aliases in rows:
+            for name in [adv_id, *aliases]:
+                self.by_name.setdefault(name, tuple(self.of[adv_id]))
+
+    def group(self, name: str) -> tuple | None:
+        return self.by_name.get(name)
 
     def query_id(self, adv_id: str) -> str:
         """How a user would name the vulnerability: its CVE if it has one, else the advisory ID."""

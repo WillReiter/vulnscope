@@ -168,12 +168,12 @@ def generate(prompt: str) -> Generation:
     raise ValueError(f"unknown LLM_PROVIDER {PROVIDER!r}")
 
 
-def ask(conn: psycopg.Connection, question: str, k: int = TOP_K) -> Answer:
+def answer(question: str, sources: list[Source], retrieval_ms: int = 0) -> Answer:
+    """Generate an answer from already-retrieved sources (the eval harness retrieves more than
+    it passes on, to score recall@20)."""
     t0 = time.perf_counter()
-    sources = retrieve(conn, question, k)
-    t1 = time.perf_counter()
     gen = generate(build_prompt(question, sources))
-    t2 = time.perf_counter()
+    generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))
     return Answer(
@@ -185,8 +185,14 @@ def ask(conn: psycopg.Connection, question: str, k: int = TOP_K) -> Answer:
         model=gen.model,
         usage={"input_tokens": gen.input_tokens, "output_tokens": gen.output_tokens},
         latency_ms={
-            "retrieval": round((t1 - t0) * 1000),
-            "generation": round((t2 - t1) * 1000),
-            "total": round((t2 - t0) * 1000),
+            "retrieval": retrieval_ms,
+            "generation": generation_ms,
+            "total": retrieval_ms + generation_ms,
         },
     )
+
+
+def ask(conn: psycopg.Connection, question: str, k: int = TOP_K) -> Answer:
+    t0 = time.perf_counter()
+    sources = retrieve(conn, question, k)
+    return answer(question, sources, round((time.perf_counter() - t0) * 1000))

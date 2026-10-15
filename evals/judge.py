@@ -1,0 +1,118 @@
+"""LLM judge: scores an answer 1-5 on correctness, faithfulness and citation accuracy.
+
+Runs on the local model (JUDGE_MODEL, default qwen3:8b) with thinking on, since grading benefits
+from reasoning and isn't latency-sensitive. Output is constrained to a JSON schema. Phase 2 step 4
+calibrates it against hand grades before its scores are trusted.
+"""
+
+import json
+import os
+from dataclasses import asdict, dataclass
+
+import httpx
+
+from api.rag import OLLAMA_URL, LLMUnavailableError
+
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen3:8b")
+JUDGE_NUM_CTX = 24576  # the answer's five sources plus the reference advisory
+
+RUBRIC = """\
+You grade answers from a question-answering system about software security advisories. The \
+system was given five retrieved advisories and told to answer only from them, cite advisory IDs \
+in square brackets, and say so when the advisories don't contain the answer.
+
+Score three things from 1 (worst) to 5 (best):
+
+correctness: does the answer give the user what the reference says? Judge this end to end, \
+against the reference, regardless of what was retrieved. For a question marked "answer", check \
+the facts that matter to a developer: what the vulnerability is, which package and versions are \
+affected, which version fixes it, and what to do. If a question marked "answer" gets a decline \
+("the advisories don't contain this"), correctness is 1, even though declining was the faithful \
+thing to do with what was retrieved: the user still didn't get the answer. For a question marked \
+"decline", the correct answer says the advisories don't cover it: 5 if it clearly declines \
+without inventing details, 1 if it answers confidently with specifics.
+faithfulness: is every claim supported by the retrieved advisories shown to the system? Claims \
+from outside them score low even when true, because the system must not answer from memory.
+citation: are the right advisories cited, in brackets, next to the claims they support? Invented \
+or wrong IDs score 1. A decline on a question marked "decline" needs no citation: score 5. A \
+decline on a question marked "answer" cites nothing that supports an answer: score 1.
+
+Be strict and consistent. 3 means partly right with a notable error or omission."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "rationale": {"type": "string"},
+        "correctness": {"type": "integer", "minimum": 1, "maximum": 5},
+        "faithfulness": {"type": "integer", "minimum": 1, "maximum": 5},
+        "citation": {"type": "integer", "minimum": 1, "maximum": 5},
+    },
+    "required": ["rationale", "correctness", "faithfulness", "citation"],
+}
+
+
+@dataclass
+class Grade:
+    correctness: int
+    faithfulness: int
+    citation: int
+    rationale: str
+    model: str
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def build_prompt(
+    question: str,
+    expected_behavior: str,
+    reference: dict,
+    reference_text: str,
+    sources: list[tuple[str, str]],
+    answer: str | None,
+) -> str:
+    shown = "\n\n".join(f'<advisory id="{i}">\n{content}\n</advisory>' for i, content in sources)
+    return (
+        f"<question>{question}</question>\n"
+        f"<expected_behavior>{expected_behavior}</expected_behavior>\n"
+        f"<reference>\n{json.dumps(reference, indent=1)}\n{reference_text}\n</reference>\n"
+        f"<retrieved_advisories>\n{shown}\n</retrieved_advisories>\n"
+        f"<answer>\n{answer or '(no answer: the model refused)'}\n</answer>"
+    )
+
+
+def grade(prompt: str) -> Grade:
+    last_error = None
+    for _ in range(2):  # one retry if the output doesn't parse
+        try:
+            resp = httpx.post(
+                f"{OLLAMA_URL}/api/chat",
+                json={
+                    "model": JUDGE_MODEL,
+                    "messages": [
+                        {"role": "system", "content": RUBRIC},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "stream": False,
+                    "think": True,
+                    "format": SCHEMA,
+                    "options": {"num_ctx": JUDGE_NUM_CTX, "temperature": 0},
+                },
+                timeout=900,
+            )
+        except httpx.ConnectError as e:
+            raise LLMUnavailableError(f"Ollama is not running at {OLLAMA_URL}") from e
+        resp.raise_for_status()
+        body = resp.json()
+        try:
+            out = json.loads(body["message"]["content"])
+            return Grade(
+                correctness=int(out["correctness"]),
+                faithfulness=int(out["faithfulness"]),
+                citation=int(out["citation"]),
+                rationale=out["rationale"],
+                model=body["model"],
+            )
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
+            last_error = e
+    raise ValueError(f"judge output didn't parse twice: {last_error}")
