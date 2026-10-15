@@ -172,6 +172,8 @@ def run_item(item: dict, lookups: Lookups, use_judge: bool) -> dict:
             ans.answer, item["question"], lookups.known_ids, grounded_ids, grounded_versions
         ),
     }
+    if item["set"] == "judge":
+        record["declined"] = scoring.declined(ans.answer, item["question"])
     if use_judge and item["set"] == "judge":
         t1 = time.perf_counter()
         prompt = judge.build_prompt(
@@ -183,7 +185,9 @@ def run_item(item: dict, lookups: Lookups, use_judge: bool) -> dict:
             ans.answer,
         )
         try:
-            record["judge"] = judge.grade(prompt).to_dict()
+            record["judge"] = judge.apply_decline_rules(
+                judge.grade(prompt).to_dict(), item["expected_behavior"], record["declined"]
+            )
         except ValueError as e:
             # Unparsable judge output is recorded, not fatal: one bad item shouldn't stop an
             # overnight run. These items count as unjudged in the summary.
@@ -226,6 +230,7 @@ def summarize(records: list[dict]) -> dict:
             "f1": mean(x.get("f1") for x in exact),
             "hallucination_rate": mean(float(r["hallucination"]["hallucinated"]) for r in rs),
             "fake_id_rate": mean(float(bool(r["hallucination"]["fake_ids"])) for r in rs),
+            "decline_rate": mean(float(r["declined"]) for r in rs if "declined" in r),
             "judge_correctness": mean(j["correctness"] for j in judged),
             "judge_faithfulness": mean(j["faithfulness"] for j in judged),
             "judge_citation": mean(j["citation"] for j in judged),
@@ -248,6 +253,7 @@ def markdown(run_id: str, config: dict, summary: dict) -> str:
         ("exact_match", "exact"),
         ("f1", "F1"),
         ("hallucination_rate", "halluc."),
+        ("decline_rate", "declined"),
         ("judge_correctness", "J-correct"),
         ("judge_faithfulness", "J-faithful"),
         ("judge_citation", "J-cite"),

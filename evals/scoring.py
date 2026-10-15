@@ -23,6 +23,13 @@ UNKNOWN_PHRASES = re.compile(
     r"(?:determine|say|confirm)\b|\b(?:(?:do|does) not|don't|doesn't) (?:mention|contain)\b"
     r"|\bno information\b"
 )
+# "The advisories don't contain this" and its variants: the ways the model says it can't answer.
+DECLINE_PHRASES = re.compile(
+    r"\b(?:(?:do|does) not|don't|doesn't) (?:contain|mention|include|cover|provide)\b"
+    r"|\bnot (?:listed|included|mentioned|provided|found|covered)\b|\bnone of the\b"
+    r"|\bno information\b|\b(?:cannot|can't|unable to) (?:provide|explain|determine|answer)\b"
+    r"|\bnot possible to (?:determine|say)\b"
+)
 
 
 def retrieval_scores(retrieved: list[str], expected: list[set[str]]) -> dict | None:
@@ -105,3 +112,14 @@ def hallucination(
         "ungrounded_versions": sorted(loose_versions),
         "hallucinated": bool(fake or loose_versions),
     }
+
+
+def declined(text: str | None, question: str) -> bool:
+    """The whole answer is a decline: it uses decline wording and names no advisory ID beyond the
+    ones in the question. Mentioning a gap while citing an advisory is a partial answer, not a
+    decline. No answer at all (a refusal) counts as a decline."""
+    if not text:
+        return True
+    if not DECLINE_PHRASES.search(text.lower()):
+        return False
+    return not set(ID_PATTERN.findall(text)) - set(ID_PATTERN.findall(question))

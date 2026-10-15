@@ -1,6 +1,13 @@
 import pytest
 
-from evals.scoring import cwe_scores, group_scores, hallucination, retrieval_scores, verdict
+from evals.scoring import (
+    cwe_scores,
+    declined,
+    group_scores,
+    hallucination,
+    retrieval_scores,
+    verdict,
+)
 
 
 def test_retrieval_scores_count_a_group_once_at_its_best_rank():
@@ -90,3 +97,24 @@ def test_hallucination_does_not_blame_a_decline_for_repeating_a_fake_id():
         grounded_versions=set(),
     )
     assert result["fake_ids"] == [] and result["hallucinated"] is False
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("The provided advisories do not contain information about CVE-2021-4307.", True),
+        ("The CVE-2013-7379 is not listed in the provided advisories, so I cannot help.", True),
+        ("None of the provided advisories mention CVE-2026-54545.", True),
+        ("The advisory for CVE-2026-12957 is not provided in the given list.", True),
+        (None, True),
+        ("CVE-2021-4307 is a prototype pollution bug in baobab [GHSA-wvr2-q86m-6whp].", False),
+        # Names a gap but cites an advisory: a partial answer, not a decline.
+        (
+            "The advisories don't mention a fix, but GHSA-wvr2-q86m-6whp lists < 2.6.1.",
+            False,
+        ),
+    ],
+)
+def test_declined(text, expected):
+    question = "Explain CVE-2021-4307, CVE-2013-7379, CVE-2026-54545 and CVE-2026-12957."
+    assert declined(text, question) is expected

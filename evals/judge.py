@@ -1,7 +1,9 @@
 """LLM judge: scores an answer 1-5 on correctness, faithfulness and citation accuracy.
 
 Runs on the local model (JUDGE_MODEL, default qwen3:8b) with thinking on, since grading benefits
-from reasoning and isn't latency-sensitive. Output is constrained to a JSON schema. Phase 2 step 4
+from reasoning and isn't latency-sensitive. Output is constrained to a JSON schema. Sampling follows
+Qwen's settings for thinking mode with a fixed seed: greedy decoding (temperature 0) sent the
+thinking into an endless repetition loop on some items. Phase 2 step 4
 calibrates it against hand grades before its scores are trusted.
 """
 
@@ -15,6 +17,8 @@ from api.rag import OLLAMA_URL, LLMUnavailableError
 
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen3:8b")
 JUDGE_NUM_CTX = 24576  # the answer's five sources plus the reference advisory
+JUDGE_MAX_TOKENS = 4096  # thinking plus JSON; normal grades take ~1-2k, a loop never ends
+JUDGE_OPTIONS = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
 
 RUBRIC = """\
 You grade answers from a question-answering system about software security advisories. The \
@@ -63,6 +67,22 @@ class Grade:
         return asdict(self)
 
 
+def apply_decline_rules(grade: dict, expected_behavior: str, declined: bool) -> dict:
+    """Enforce the rubric's fixed scores for declines, which the judge applies unreliably (on the
+    first check run it gave 7 of 9 declines on answerable questions citation 5, and 2 of them
+    correctness 5). An answerable question that was declined scores correctness 1 and citation 1;
+    an unanswerable question that was declined scores citation 5. Faithfulness and the correctness
+    of a decline (did it invent details?) stay with the judge. The judge's own scores are kept in
+    `raw` whenever a rule changes them."""
+    if not declined:
+        return grade
+    fixed = {"correctness": 1, "citation": 1} if expected_behavior == "answer" else {"citation": 5}
+    changed = {d: v for d, v in fixed.items() if grade[d] != v}
+    if not changed:
+        return grade
+    return {**grade, **changed, "raw": {d: grade[d] for d in changed}}
+
+
 def build_prompt(
     question: str,
     expected_behavior: str,
@@ -83,7 +103,7 @@ def build_prompt(
 
 def grade(prompt: str) -> Grade:
     last_error = None
-    for _ in range(2):  # one retry if the output doesn't parse
+    for attempt in range(2):  # one retry, with a new seed, if the output doesn't parse
         try:
             resp = httpx.post(
                 f"{OLLAMA_URL}/api/chat",
@@ -96,12 +116,20 @@ def grade(prompt: str) -> Grade:
                     "stream": False,
                     "think": True,
                     "format": SCHEMA,
-                    "options": {"num_ctx": JUDGE_NUM_CTX, "temperature": 0},
+                    "options": {
+                        **JUDGE_OPTIONS,
+                        "seed": attempt,
+                        "num_ctx": JUDGE_NUM_CTX,
+                        "num_predict": JUDGE_MAX_TOKENS,
+                    },
                 },
-                timeout=900,
+                timeout=600,
             )
         except httpx.ConnectError as e:
             raise LLMUnavailableError(f"Ollama is not running at {OLLAMA_URL}") from e
+        except httpx.TimeoutException as e:
+            last_error = e
+            continue
         resp.raise_for_status()
         body = resp.json()
         try:
@@ -115,4 +143,4 @@ def grade(prompt: str) -> Grade:
             )
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as e:
             last_error = e
-    raise ValueError(f"judge output didn't parse twice: {last_error}")
+    raise ValueError(f"judge failed twice: {last_error!r}")
