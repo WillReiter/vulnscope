@@ -1,0 +1,37 @@
+[project]
+name = "vulnscope"
+version = "0.1.0"
+description = "Q&A and triage over open source vulnerability advisories"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=1.13.0",
+    "cvss>=3.2",
+    "fastapi>=0.143.0",
+    "fastembed>=0.9.0",
+    "httpx>=0.28.1",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.2.4",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv]
+# The Intel /usr/local Pythons on this machine cannot run on Apple Silicon.
+python-preference = "only-managed"

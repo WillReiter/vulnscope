@@ -1,0 +1,56 @@
+# Decisions
+
+## 2026-10-14 · Schema (`infra/schema.sql`)
+
+- **Model it on OSV.** GHSA and OSV exports already use the OSV format, so parsing is close to a straight mapping.
+- **Aliases as a `text[]` with a GIN index**, not a separate table. Exact CVE/GHSA lookup is `aliases @> ARRAY[...]`, which the Phase 3 exact-ID fast path needs.
+- **Flatten OSV range events into one `affected` row per interval** (`introduced`, `fixed` or `last_affected`). This makes `version_in_range` a per-row check.
+- **Keep the raw record in `advisories.raw` (jsonb)** so new fields can be pulled out later without downloading everything again.
+- **`modified` is required.** The upsert only overwrites a row when the incoming `modified` is newer.
+- **`advisory_references` instead of `references`.** `references` is a reserved word in SQL and would need quoting everywhere.
+
+## 2026-10-14 · Schema changes after profiling the real data
+
+Profiled all 293k records (GHSA reviewed + OSV npm and PyPI) before writing the ingester.
+
+- **Added `affected_versions`.** 1,276 affected entries list explicit versions with no ranges (e.g. the `node-ipc` 9.2.2 sabotage), and the interval table had nowhere to put them. Versions are only stored when there are no ranges: otherwise OSV derives the list from the ranges, and PyPI alone would add 1.4M redundant rows.
+- **Added `affected.last_known_affected_range`.** When there's no fix, GHSA records a hint such as `<= 2.3.1` but OSV leaves the range open-ended, which would claim every later version is affected. The hint is kept only on the open-ended interval it applies to.
+- **CVSS score is computed from the vector** (the sources only give vectors). Prefer v3 over v4 because v3 is on about 3× more records, so scores stay comparable. Six GHSA v4 vectors end in a stray `/`; it's stripped before scoring.
+- **Severity label:** GHSA's own label when present, otherwise derived from the CVSS score using the standard bands (PYSEC records have no label). 2,905 advisories have neither and stay NULL.
+
+## 2026-10-14 · Ingest (`python -m ingest`)
+
+- **Skip OSV `MAL-` records by default** (`--include-malicious` to load them). They're OpenSSF malicious-package reports, not vulnerabilities, and they outnumber real advisories about 4 to 1 in the npm export, which would swamp retrieval.
+- **One row per advisory ID; the newest `modified` wins.** The OSV exports mirror GHSA records and usually carry a later `modified`, so about half of GHSA advisories end up with `source = 'osv'`; the content is the same. Ties keep the copy loaded first (GHSA).
+- **Cross-source duplicates are not merged yet.** A PYSEC record and a GHSA record for the same CVE are separate rows linked only by `aliases`. Resolving them is part of the NVD vs GHSA conflict handling later.
+- **Upserts run in batches of 500 per transaction.** Child rows of an updated advisory are deleted and rewritten, so reruns never duplicate them. A rerun on unchanged data writes nothing.
+- **Fetch via the GitHub tarball**, not a sparse git clone; the partial clone failed on git 2.37.
+- **Postgres image is built from `postgres:16` on the AWS public mirror plus the PGDG `pgvector` package**, instead of `pgvector/pgvector:pg16`, because Docker Hub pulls were failing on this machine.
+
+Snapshot loaded 2026-10-14: 44,660 advisories, 81,026 range rows, 1,069 explicit versions, 252,254 references, 43,327 CWE links. Spot check against osv.dev: 10/10 match.
+
+## 2026-10-14 · Naive RAG baseline (`api/`, `ingest/embed.py`)
+
+- **One chunk per advisory**: ID, aliases, affected packages, summary and details as plain text, as the outline specifies. Version ranges are deliberately left out, so version questions show the baseline's weakness.
+- **Embeddings: `BAAI/bge-small-en-v1.5` run locally with fastembed** (384-d, no API key, no per-call cost). It truncates input at 512 tokens, so long `details` only partly shape the vector; the full text still goes to the LLM. Indexing runs at about 13 chunks/s on an M1 Pro CPU (about an hour for 43k), and neither the full-precision build nor CoreML was faster. Phase 3 compares a second model.
+- **Withdrawn advisories are not indexed.**
+- **Retrieval: top 5 by cosine distance with an HNSW index**, no filters or ID fast path. Exact CVE IDs are expected to fail here; Phase 3 fixes and measures that.
+- **Generation: Claude Opus 5.5 at `medium` effort**, with the system prompt telling it to answer only from the provided advisories, cite IDs in brackets, and say so when the context doesn't contain the answer. Server-side refusal fallbacks (`fallbacks: "default"`) are on because advisory text is security content and a safety classifier could decline it.
+- **Citations are extracted from the answer by regex** and returned with the retrieved sources, token usage and latency, so Phase 2 can score them without changing the API.
+
+## 2026-10-14 · Local LLM by default (`LLM_PROVIDER`)
+
+- **Answers come from a local model through Ollama by default (`qwen3:8b`), with Claude as an opt-in (`LLM_PROVIDER=anthropic`).** The goal is to run the project for $0. At about $0.06 per question on Opus 5.5, one full eval run (~2,300 calls) would cost around $140, and Phase 3 needs eight to ten of them.
+- **8B is the ceiling on a 16 GB M1 Pro**, which also runs Postgres and the embedding model. Expect weaker answers than Opus, and runs of roughly 10–30 s per question; full evals run overnight.
+- **Thinking is off and temperature is 0** for the local model. Thinking roughly triples generation time, and temperature 0 makes eval runs repeatable.
+- **The context window is raised to 16k tokens.** Ollama's default is too small for five advisories, and it truncates the prompt silently instead of returning an error.
+- **Retrieval metrics need no LLM**, so the chunking, reranker and embedding experiments in Phase 3 are free with either provider. A final Opus run of the frozen config stays an option, as a "local vs. frontier" row in the results table.
+
+## 2026-10-15 · Smoke checkpoint: citation rules (`api/rag.py`, `evals/smoke/run.py`)
+
+The run-by-run history is in `evals/smoke/RUNS.md`.
+
+- **The system prompt now says to copy IDs exactly from the `<advisory id="...">` tag and to cite at least once whenever an advisory is used.** Run 1 showed `qwen3:8b` splicing a CVE number into a GHSA ID and writing a correct answer with no citation. The change fixed the missing citation; the garbled ID now appears less but still shows up in prose.
+- **A smoke citation only counts if it names a retrieved advisory (by ID or alias).** Under the old rule ("any ID that exists in the database"), an answer passed by repeating the CVE from the question. The stricter rule matches what the checkpoint is meant to show: answers are grounded in what was retrieved.
+- **Expected-ID matching follows aliases.** GHSA and PYSEC copies of the same advisory are separate rows (see Ingest), so a match on either counts.
+- **Smoke outputs are never edited after a run.** When a later fix shows an earlier score was wrong, the correction goes in `RUNS.md`. That keeps the history intact for the write-up.

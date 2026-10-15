@@ -1,0 +1,5 @@
+{"id": "exact-cve", "question": "What is CVE-2021-44228 and which Log4j versions fix it?", "expected_ids": ["GHSA-jfh8-c2jp-5v3q"]}
+{"id": "version-check", "question": "Is lodash 4.17.15 affected by prototype pollution?", "expected_ids": ["GHSA-p6mc-m468-83gw"]}
+{"id": "package-list", "question": "Which advisories affect the Python requests package, and what version should I upgrade to?", "expected_ids": ["GHSA-j8r2-6x86-q33q", "GHSA-9wx4-h78v-vm56", "GHSA-9hjg-9r4m-mvj7", "GHSA-gc5v-m9x4-r6x2"]}
+{"id": "cwe-lookup", "question": "What CWE is CVE-2022-34265?", "expected_ids": ["GHSA-p64x-8rxx-wf6q", "PYSEC-2022-213"]}
+{"id": "explain", "question": "Explain the jsonwebtoken jwt.verify vulnerability to a developer and how to fix it.", "expected_ids": ["GHSA-qwph-4952-7xr6", "GHSA-hjrf-2m68-5959", "GHSA-8cf7-32gw-wr33"]}
