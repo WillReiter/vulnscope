@@ -1,6 +1,7 @@
-"""Naive RAG baseline: embed the question, take the top-k advisories by cosine, ask an LLM.
+"""RAG pipeline: retrieve advisories for a question, then ask an LLM to answer from them.
 
-The LLM is chosen by LLM_PROVIDER: "ollama" (default; a local model, free) or "anthropic".
+Every stage is chosen by a Config (api/config.py, configs/*.yaml). The baseline config is the
+Phase 1 pipeline: the top 5 advisories by cosine similarity, answered by a local model.
 """
 
 import os
@@ -14,16 +15,13 @@ import httpx
 import psycopg
 from pgvector.psycopg import register_vector
 
+from api.config import Config
 from api.embeddings import MODEL_NAME, embed_query
 
-PROVIDER = os.environ.get("LLM_PROVIDER", "ollama")
-ANTHROPIC_MODEL = "claude-opus-5-5"
 EFFORT = "medium"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 # Ollama's default context window is too small for five advisories plus the system prompt.
 OLLAMA_NUM_CTX = 16384
-TOP_K = 5
 
 SYSTEM_PROMPT = """\
 You answer questions about software security advisories for developers.
@@ -85,7 +83,16 @@ def client() -> anthropic.Anthropic:
     return anthropic.Anthropic()
 
 
-def retrieve(conn: psycopg.Connection, question: str, k: int = TOP_K) -> list[Source]:
+def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> list[Source]:
+    """The top k chunks for the question, by the config's retrieval mode."""
+    if cfg.embedding_model != MODEL_NAME:
+        raise ValueError(f"chunks are embedded with {MODEL_NAME}, not {cfg.embedding_model}")
+    if (cfg.retrieval, cfg.chunking, cfg.reranker) == ("dense", "per-advisory", "none"):
+        return retrieve_dense(conn, question, k)
+    raise ValueError(f"no retriever for {cfg.retrieval}/{cfg.chunking}/{cfg.reranker}")
+
+
+def retrieve_dense(conn: psycopg.Connection, question: str, k: int) -> list[Source]:
     register_vector(conn)
     rows = conn.execute(
         "SELECT advisory_id, 1 - (embedding <=> %(q)s) AS score, content FROM chunks"
@@ -102,10 +109,10 @@ def build_prompt(question: str, sources: list[Source]) -> str:
     return f"<advisories>\n{docs}\n</advisories>\n\nQuestion: {question}"
 
 
-def generate_anthropic(prompt: str) -> Generation:
+def generate_anthropic(prompt: str, model: str) -> Generation:
     try:
         response = client().beta.messages.create(
-            model=ANTHROPIC_MODEL,
+            model=model,
             max_tokens=16000,
             output_config={"effort": EFFORT},
             # Advisory text is security content; if a safety classifier declines, the API reruns
@@ -130,12 +137,12 @@ def generate_anthropic(prompt: str) -> Generation:
     )
 
 
-def generate_ollama(prompt: str) -> Generation:
+def generate_ollama(prompt: str, model: str) -> Generation:
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/chat",
             json={
-                "model": OLLAMA_MODEL,
+                "model": model,
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
@@ -149,7 +156,7 @@ def generate_ollama(prompt: str) -> Generation:
     except httpx.ConnectError as e:
         raise LLMUnavailableError(f"Ollama is not running at {OLLAMA_URL}") from e
     if resp.status_code == 404:
-        raise LLMUnavailableError(f"run `ollama pull {OLLAMA_MODEL}` first")
+        raise LLMUnavailableError(f"run `ollama pull {model}` first")
     resp.raise_for_status()
     body = resp.json()
     return Generation(
@@ -160,19 +167,19 @@ def generate_ollama(prompt: str) -> Generation:
     )
 
 
-def generate(prompt: str) -> Generation:
-    if PROVIDER == "anthropic":
-        return generate_anthropic(prompt)
-    if PROVIDER == "ollama":
-        return generate_ollama(prompt)
-    raise ValueError(f"unknown LLM_PROVIDER {PROVIDER!r}")
+def generate(prompt: str, cfg: Config) -> Generation:
+    if cfg.llm_provider == "anthropic":
+        return generate_anthropic(prompt, cfg.llm_model)
+    if cfg.llm_provider == "ollama":
+        return generate_ollama(prompt, cfg.llm_model)
+    raise ValueError(f"unknown llm_provider {cfg.llm_provider!r}")
 
 
-def answer(question: str, sources: list[Source], retrieval_ms: int = 0) -> Answer:
+def answer(question: str, sources: list[Source], cfg: Config, retrieval_ms: int = 0) -> Answer:
     """Generate an answer from already-retrieved sources (the eval harness retrieves more than
     it passes on, to score recall@20)."""
     t0 = time.perf_counter()
-    gen = generate(build_prompt(question, sources))
+    gen = generate(build_prompt(question, sources), cfg)
     generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))
@@ -192,7 +199,7 @@ def answer(question: str, sources: list[Source], retrieval_ms: int = 0) -> Answe
     )
 
 
-def ask(conn: psycopg.Connection, question: str, k: int = TOP_K) -> Answer:
+def ask(conn: psycopg.Connection, question: str, cfg: Config, k: int | None = None) -> Answer:
     t0 = time.perf_counter()
-    sources = retrieve(conn, question, k)
-    return answer(question, sources, round((time.perf_counter() - t0) * 1000))
+    sources = retrieve(conn, question, k or cfg.top_k, cfg)
+    return answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000))

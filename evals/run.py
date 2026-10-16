@@ -1,15 +1,19 @@
 """Run the eval sets through the pipeline and score everything.
 
-    uv run python -m evals.run                     # full run: auto + judge sets
+    uv run python -m evals.run                     # full run: auto + judge sets, baseline config
+    uv run python -m evals.run --config configs/x.yaml   # a Phase 3 variant (make eval CONFIG=...)
     uv run python -m evals.run --limit 5           # first 5 items per slice, for a quick check
     uv run python -m evals.run --resume <run-id>   # continue an interrupted run
 
-Each item: retrieve the top 20 (scored for recall@5/@20 and MRR), answer from the top 5 as
-POST /ask does, then score the answer: exact match for auto items, the LLM judge for judge items,
-and the hallucination check for both. Needs Postgres and Ollama running, not the API.
+Each item: retrieve the config's retrieve_k candidates (scored for recall@5/@20 and MRR), answer
+from the top_k as POST /ask does, then score the answer: exact match for auto items, the LLM
+judge for judge items, and the hallucination check for both. Needs Postgres and Ollama running,
+not the API.
 
 Writes results/<run-id>.jsonl as it goes (one record per item, so a crash loses nothing), then
-results/<run-id>.json (records + summary) and results/<run-id>.md (summary per slice).
+results/<run-id>.json (records + summary) and results/<run-id>.md (summary per slice). The run
+ID is the date and git SHA, plus the config's name for anything but the baseline. The config is
+saved as results/<run-id>.config.json at the start, and a resume must use the same one.
 """
 
 import argparse
@@ -24,8 +28,8 @@ from pathlib import Path
 
 import psycopg
 
+from api import config as pipeline
 from api import rag
-from api.embeddings import MODEL_NAME
 from evals import judge, scoring
 from evals.generate import Groups
 from evals.scoring import VERSION_PATTERN
@@ -34,7 +38,6 @@ from ingest.__main__ import DEFAULT_DSN
 ROOT = Path(__file__).parent.parent
 DATA = Path(__file__).parent / "data"
 RESULTS = ROOT / "results"
-RETRIEVE_K = 20
 
 
 def git_sha() -> str:
@@ -148,12 +151,12 @@ def score_exact(item: dict, ans: rag.Answer, lookups: Lookups) -> dict | None:
     return None
 
 
-def run_item(item: dict, lookups: Lookups, use_judge: bool) -> dict:
+def run_item(item: dict, lookups: Lookups, cfg: pipeline.Config, use_judge: bool) -> dict:
     t0 = time.perf_counter()
-    top = rag.retrieve(lookups.conn, item["question"], RETRIEVE_K)
+    top = rag.retrieve(lookups.conn, item["question"], cfg.retrieve_k, cfg)
     retrieval_ms = round((time.perf_counter() - t0) * 1000)
-    shown = top[: rag.TOP_K]
-    ans = rag.answer(item["question"], shown, retrieval_ms)
+    shown = top[: cfg.top_k]
+    ans = rag.answer(item["question"], shown, cfg, retrieval_ms)
 
     retrieved_ids = [s.advisory_id for s in top]
     grounded_ids, grounded_versions = lookups.grounding([s.advisory_id for s in shown])
@@ -280,26 +283,29 @@ def main() -> None:
     parser.add_argument("--limit", type=int, help="items per slice")
     parser.add_argument("--no-judge", action="store_true")
     parser.add_argument("--resume", help="run ID to continue")
+    parser.add_argument("--config", default=pipeline.BASELINE, help="pipeline config (YAML)")
     args = parser.parse_args()
+    cfg = pipeline.load(args.config)
 
-    run_id = args.resume or f"{datetime.now(UTC):%Y-%m-%d}-{git_sha()}"
+    suffix = "" if cfg.name == "baseline" else f"-{cfg.name}"
+    run_id = args.resume or f"{datetime.now(UTC):%Y-%m-%d}-{git_sha()}{suffix}"
     RESULTS.mkdir(exist_ok=True)
     partial = RESULTS / f"{run_id}.jsonl"
     if partial.exists() and not args.resume:
         run_id += f"-{datetime.now(UTC):%H%M%S}"
         partial = RESULTS / f"{run_id}.jsonl"
+    saved = RESULTS / f"{run_id}.config.json"
+    if saved.exists() and json.loads(saved.read_text()) != cfg.to_dict():
+        raise SystemExit(f"{run_id} was started with a different config; see {saved}")
+    saved.write_text(json.dumps(cfg.to_dict(), indent=1) + "\n")
     done = {}
     if partial.exists():
         done = {r["id"]: r for r in map(json.loads, partial.read_text().splitlines())}
 
     config = {
         "run_id": run_id,
-        "provider": rag.PROVIDER,
-        "model": rag.OLLAMA_MODEL if rag.PROVIDER == "ollama" else rag.ANTHROPIC_MODEL,
+        **cfg.to_dict(),
         "judge_model": None if args.no_judge else judge.JUDGE_MODEL,
-        "embedding_model": MODEL_NAME,
-        "top_k": rag.TOP_K,
-        "retrieve_k": RETRIEVE_K,
         "sets": args.sets,
         "limit_per_slice": args.limit,
     }
@@ -309,7 +315,7 @@ def main() -> None:
         for n, item in enumerate(items, 1):
             if item["id"] in done:
                 continue
-            record = run_item(item, lookups, not args.no_judge)
+            record = run_item(item, lookups, cfg, not args.no_judge)
             done[item["id"]] = record
             out.write(json.dumps(record) + "\n")
             out.flush()

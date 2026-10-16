@@ -1,0 +1,59 @@
+"""Pipeline configuration: everything an experiment varies, in one YAML file per variant.
+
+    uv run python -m evals.run --config configs/baseline.yaml     # or: make eval CONFIG=...
+
+A config names an option for each stage. Options that Phase 3 hasn't built yet are rejected when
+the file is loaded, not halfway through a 16-hour run. Each run records its full config, so a
+results file says exactly what produced it.
+"""
+
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+import yaml
+
+CONFIGS = Path(__file__).parent.parent / "configs"
+BASELINE = CONFIGS / "baseline.yaml"
+
+# What each stage can be set to today. Phase 3 experiments add to these as they're built.
+OPTIONS = {
+    "retrieval": ("dense",),
+    "chunking": ("per-advisory",),
+    "reranker": ("none",),
+    "embedding_model": ("BAAI/bge-small-en-v1.5",),
+    "llm_provider": ("ollama", "anthropic"),
+}
+# The model to use when only a provider is named (the API's LLM_PROVIDER override).
+DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
+
+
+@dataclass(frozen=True)
+class Config:
+    name: str
+    retrieval: str  # how candidates are found: dense vectors (Phase 3 adds hybrid)
+    chunking: str  # which chunks are searched: one per advisory (Phase 3 adds fixed-size)
+    reranker: str  # reordering of the retrieve_k candidates before the top_k are kept
+    embedding_model: str  # must match the model the chunks were embedded with
+    llm_provider: str
+    llm_model: str
+    top_k: int  # advisories shown to the model
+    retrieve_k: int  # candidates retrieved; the eval scores recall@retrieve_k
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def load(path: str | Path = BASELINE) -> Config:
+    path = Path(path)
+    raw = yaml.safe_load(path.read_text()) or {}
+    names = {f.name for f in fields(Config)}
+    unknown = set(raw) - names
+    missing = names - set(raw) - {"name"}
+    if unknown or missing:
+        raise ValueError(f"{path}: unknown keys {sorted(unknown)}, missing keys {sorted(missing)}")
+    for key, allowed in OPTIONS.items():
+        if raw[key] not in allowed:
+            raise ValueError(f"{path}: {key} {raw[key]!r} isn't built yet; options: {allowed}")
+    if not 1 <= raw["top_k"] <= raw["retrieve_k"]:
+        raise ValueError(f"{path}: need 1 <= top_k <= retrieve_k")
+    return Config(**{"name": path.stem, **raw})

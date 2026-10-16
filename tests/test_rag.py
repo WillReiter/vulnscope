@@ -33,4 +33,4 @@ def test_build_prompt_wraps_each_source_with_its_id():
 def test_generate_ollama_reports_missing_server(monkeypatch):
     monkeypatch.setattr(rag, "OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
     with pytest.raises(rag.LLMUnavailableError):
-        rag.generate_ollama("hi")
+        rag.generate_ollama("hi", "qwen3:8b")

@@ -1,0 +1,10 @@
+# The Phase 1 pipeline, unchanged: the baseline every Phase 3 experiment is measured against.
+# Run 2026-10-15-8c8291f (auto set) used exactly this, before configs existed.
+retrieval: dense            # cosine similarity over pgvector
+chunking: per-advisory      # one chunk per advisory: ID, aliases, packages, summary, details
+reranker: none
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama        # local and free; anthropic is opt-in (see CLAUDE.md)
+llm_model: qwen3:8b
+top_k: 5                    # advisories shown to the model
+retrieve_k: 20              # candidates scored for recall@20

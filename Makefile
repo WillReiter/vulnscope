@@ -1,6 +1,7 @@
 # Common commands. Postgres (docker compose up -d db) and Ollama must be running for eval targets.
 #
-#   make eval                 full suite: auto + judge sets (~16 h locally)
+#   make eval                 full suite: auto + judge sets (~16 h locally), baseline config
+#   make eval CONFIG=configs/hybrid.yaml   the same for a Phase 3 variant
 #   make eval SETS=judge      one set; LIMIT=5 for the first 5 items per slice
 #   make eval RESUME=<run-id> continue an interrupted run
 #   make overnight            full suite, detached, with crash recovery (see evals/overnight.sh)
@@ -10,7 +11,8 @@
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
 SETS ?= auto,judge
-EVAL_ARGS = --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
+CONFIG ?= configs/baseline.yaml
+EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval overnight smoke review sample grade calibrate test lint check
 
@@ -19,7 +21,7 @@ eval:
 
 overnight:  # a log per launch, so a relaunch never overwrites the last one
 	@log=results/overnight-$$(date +%Y%m%dT%H%M%S).log; \
-	nohup evals/overnight.sh > $$log 2>&1 & \
+	CONFIG=$(CONFIG) nohup evals/overnight.sh > $$log 2>&1 & \
 	echo "running detached; tail -f $$log"
 
 smoke:
