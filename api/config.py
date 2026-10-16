@@ -17,7 +17,7 @@ BASELINE = CONFIGS / "baseline.yaml"
 
 # What each stage can be set to today. Phase 3 experiments add to these as they're built.
 OPTIONS = {
-    "retrieval": ("dense",),
+    "retrieval": ("dense", "hybrid"),
     "chunking": ("per-advisory",),
     "reranker": ("none",),
     "embedding_model": ("BAAI/bge-small-en-v1.5",),

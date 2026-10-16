@@ -4,6 +4,7 @@
 #   make eval CONFIG=configs/hybrid.yaml   the same for a Phase 3 variant
 #   make eval SETS=judge      one set; LIMIT=5 for the first 5 items per slice
 #   make eval RESUME=<run-id> continue an interrupted run
+#   make retrieval CONFIG=... retrieval metrics only, no LLM (minutes)
 #   make overnight            full suite, detached, with crash recovery (see evals/overnight.sh)
 #   make review               hand-review the judge set (evals/data/judge.jsonl)
 #   make grade RUN=<run-id>   hand-grade the calibration sheet; then make calibrate RUN=<run-id>
@@ -14,10 +15,13 @@ SETS ?= auto,judge
 CONFIG ?= configs/baseline.yaml
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
-.PHONY: eval overnight smoke review sample grade calibrate test lint check
+.PHONY: eval retrieval overnight smoke review sample grade calibrate test lint check
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
+
+retrieval:
+	uv run python -m evals.retrieval --config $(CONFIG)
 
 overnight:  # a log per launch, so a relaunch never overwrites the last one
 	@log=results/overnight-$$(date +%Y%m%dT%H%M%S).log; \

@@ -87,3 +87,13 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 
 CREATE INDEX IF NOT EXISTS chunks_embedding_idx ON chunks USING hnsw (embedding vector_cosine_ops);
+
+-- Full-text index over chunk content, for hybrid retrieval (Phase 3, experiment 1). A separate
+-- table rather than a generated column on chunks, so building it doesn't rewrite chunks.
+-- Kept in sync by `python -m ingest.fts` (incremental, like ingest.embed).
+CREATE TABLE IF NOT EXISTS chunk_search (
+    chunk_id    bigint   PRIMARY KEY REFERENCES chunks (id) ON DELETE CASCADE,
+    content_md5 text     NOT NULL,  -- rebuild the row when the chunk's content changes
+    tsv         tsvector NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunk_search_tsv_idx ON chunk_search USING gin (tsv);

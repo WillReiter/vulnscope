@@ -32,7 +32,7 @@ def test_the_config_name_is_the_file_name(tmp_path):
 
 def test_options_that_are_not_built_yet_are_rejected_at_load(tmp_path):
     with pytest.raises(ValueError, match="isn't built yet"):
-        config.load(write(tmp_path, retrieval="hybrid"))
+        config.load(write(tmp_path, reranker="cross-encoder"))
 
 
 def test_unknown_and_missing_keys_are_rejected(tmp_path):
