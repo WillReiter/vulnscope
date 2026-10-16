@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Judge calibration</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #2f5bd3; --accent-soft: #e6ecfb; --ok: #2e7d4f; --warn: #a15c00; --code: #f1f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9b9a93; --line: #34332f;
+      --accent: #7d9cf0; --accent-soft: #263257; --ok: #6cc28f; --warn: #e0a24e; --code: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 220px 1fr; height: 100vh;
+  }
+  nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 0; background: var(--panel); }
+  nav h1 { font-size: 13px; margin: 0 16px 4px; }
+  #progress { margin: 0 16px 10px; color: var(--muted); font-size: 12px; }
+  #bar { margin: 0 16px 12px; height: 4px; background: var(--line); border-radius: 2px; }
+  #bar div { height: 100%; background: var(--ok); border-radius: 2px; width: 0; }
+  nav button {
+    display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none;
+    color: var(--text); text-align: left; padding: 4px 16px; font: 13px ui-monospace, monospace; cursor: pointer;
+  }
+  nav button:hover { background: var(--code); }
+  nav button.current { background: var(--accent-soft); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+  .dot.part { background: linear-gradient(90deg, var(--warn) 50%, transparent 50%); border-color: var(--warn); }
+  .dot.done { background: var(--ok); border-color: var(--ok); }
+  main { overflow-y: auto; padding: 24px 32px 80px; }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font-size: 12px; }
+  .tag.answer { color: var(--accent); border-color: var(--accent); }
+  .tag.decline { color: var(--warn); border-color: var(--warn); }
+  h2 { font-size: 19px; margin: 6px 0 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  section > h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .answer { white-space: pre-wrap; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--code); border-radius: 6px; padding: 10px; margin: 6px 0 0; font: 12.5px/1.45 ui-monospace, monospace; max-height: 360px; overflow-y: auto; }
+  details { border-top: 1px solid var(--line); padding: 6px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; font: 13px ui-monospace, monospace; }
+  .scores { display: grid; gap: 10px; }
+  .dim { display: grid; grid-template-columns: 120px auto; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+  .dim.active { background: var(--accent-soft); }
+  .dim label { font-weight: 600; font-size: 14px; cursor: pointer; }
+  .opts { display: flex; gap: 6px; }
+  .opts button {
+    width: 40px; height: 34px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel);
+    color: var(--text); font-size: 15px; cursor: pointer;
+  }
+  .opts button:hover { border-color: var(--accent); }
+  .opts button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  textarea { width: 100%; min-height: 54px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; padding: 8px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; }
+  .row button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 6px 14px; cursor: pointer; font: inherit; }
+  #status { color: var(--muted); font-size: 12px; }
+  #status.err { color: #c62828; }
+  .keys { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    nav { border-right: 0; border-bottom: 1px solid var(--line); max-height: 30vh; }
+    main { padding: 16px; }
+    .dim { grid-template-columns: 1fr; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<nav>
+  <h1 id="run"></h1>
+  <div id="progress"></div>
+  <div id="bar"><div></div></div>
+  <div id="list"></div>
+</nav>
+<main><div class="wrap" id="view"></div></main>
+<script>
+const DIMS = ["correctness", "faithfulness", "citation"];
+let sheet, rows, cur = 0, active = 0, saveTimer;
+
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n[k] = v; else n.setAttribute(k, v);
+  }
+  for (const k of kids) n.append(k);
+  return n;
+};
+const graded = r => DIMS.filter(d => r.human[d] != null).length;
+
+async function load() {
+  sheet = await (await fetch("/sheet")).json();
+  rows = sheet.rows;
+  document.getElementById("run").textContent = sheet.run_id;
+  const first = rows.findIndex(r => graded(r) < 3);
+  cur = first < 0 ? 0 : first;
+  render();
+}
+
+function renderList() {
+  const list = document.getElementById("list");
+  list.replaceChildren(...rows.map((r, i) => {
+    const g = graded(r);
+    return el("button", { class: i === cur ? "current" : "", onclick: () => go(i) },
+      el("span", { class: "dot" + (g === 3 ? " done" : g ? " part" : "") }), r.id);
+  }));
+  const done = rows.filter(r => graded(r) === 3).length;
+  document.getElementById("progress").textContent = `${done} of ${rows.length} graded`;
+  document.querySelector("#bar div").style.width = `${100 * done / rows.length}%`;
+  list.children[cur]?.scrollIntoView({ block: "nearest" });
+}
+
+function render() {
+  const r = rows[cur];
+  const view = document.getElementById("view");
+  const ref = r.reference ? JSON.stringify(r.reference, null, 1) : "(no reference: unanswerable)";
+  const shown = el("section", {}, el("h3", {}, "What the model was shown (top 5 chunks)"),
+    ...r.shown.map((c, i) => el("details", {}, el("summary", {}, `${i + 1}. ${c.id}`), el("pre", {}, c.content))));
+  const scores = el("section", {}, el("h3", {}, "Your grades"),
+    el("div", { class: "scores" }, ...DIMS.map((d, di) =>
+      el("div", { class: "dim" + (di === active ? " active" : ""), onclick: () => { active = di; render(); } },
+        el("label", {}, d),
+        el("div", { class: "opts" }, ...[1, 2, 3, 4, 5].map(v =>
+          el("button", { class: r.human[d] === v ? "on" : "", onclick: e => { e.stopPropagation(); set(d, v); } }, String(v))))))),
+    el("textarea", { placeholder: "Note (optional): why, especially if unsure", oninput: e => { r.note = e.target.value; queueSave(); } }),
+    el("div", { class: "row" },
+      el("button", { onclick: () => go(cur - 1) }, "← Previous"),
+      el("span", { id: "status" }),
+      el("button", { onclick: () => go(nextUngraded()) }, "Next ungraded →")),
+    el("div", { class: "keys" }, "Keys: ", el("kbd", {}, "1–5"), " score the highlighted dimension and move to the next · ",
+      el("kbd", {}, "↑"), el("kbd", {}, "↓"), " change dimension · ", el("kbd", {}, "←"), el("kbd", {}, "→"), " previous / next item · ",
+      el("kbd", {}, "Enter"), " next ungraded"));
+  scores.querySelector("textarea").value = r.note || "";
+
+  view.replaceChildren(
+    el("div", { class: "meta" }, el("span", {}, `${cur + 1} / ${rows.length}`), el("span", {}, r.id),
+      el("span", { class: "tag" }, r.slice),
+      el("span", { class: "tag " + r.expected_behavior }, r.expected_behavior === "answer" ? "should answer" : "should decline")),
+    el("h2", {}, r.question),
+    el("section", {}, el("h3", {}, "Answer"), el("div", { class: "answer" }, r.answer ?? "(no answer: the model refused)")),
+    scores,
+    shown,
+    el("section", {}, el("h3", {}, "Reference"), el("pre", {}, ref + (r.reference_text ? "\n\n" + r.reference_text : ""))),
+    el("section", {}, el("details", {}, el("summary", {}, "Rubric (what the judge was told)"), el("pre", {}, sheet.rubric))));
+  renderList();
+}
+
+function set(d, v) {
+  rows[cur].human[d] = v;
+  active = Math.min(DIMS.indexOf(d) + 1, DIMS.length - 1);
+  render();
+  save();
+}
+
+function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+
+async function save() {
+  const r = rows[cur], status = document.getElementById("status");
+  try {
+    const res = await fetch("/grade", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: r.id, human: r.human, note: r.note || "" }) });
+    if (!res.ok) throw new Error(await res.text());
+    status.className = ""; status.textContent = "saved";
+  } catch (e) {
+    status.className = "err"; status.textContent = "not saved: " + e.message + " (is the server running?)";
+  }
+}
+
+function nextUngraded() {
+  for (let k = 1; k <= rows.length; k++) {
+    const i = (cur + k) % rows.length;
+    if (graded(rows[i]) < 3) return i;
+  }
+  return cur;
+}
+
+function go(i) {
+  if (i < 0 || i >= rows.length) return;
+  clearTimeout(saveTimer);
+  cur = i; active = 0; render();
+  document.querySelector("main").scrollTop = 0;
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (/^[1-5]$/.test(e.key)) set(DIMS[active], Number(e.key));
+  else if (e.key === "ArrowDown") { active = Math.min(active + 1, 2); render(); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { active = Math.max(active - 1, 0); render(); e.preventDefault(); }
+  else if (e.key === "ArrowRight") go(cur + 1);
+  else if (e.key === "ArrowLeft") go(cur - 1);
+  else if (e.key === "Enter") go(nextUngraded());
+});
+
+load();
+</script>
+</body>
+</html>
