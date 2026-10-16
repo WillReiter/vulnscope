@@ -11,8 +11,11 @@ ollama serve                                  # local LLM; model: qwen3:8b
 uv run python -m ingest                       # load advisories (idempotent; data/ is gitignored)
 uv run python -m ingest.embed                 # embed chunks (incremental, ~1 h from scratch)
 uv run uvicorn api.main:app --port 8000       # POST /ask, GET /health
-uv run python -m evals.smoke.run              # smoke questions against the running API
-uv run pytest && uv run ruff check .
+make smoke                                    # smoke questions against the running API
+make eval                                     # full eval suite (SETS=, LIMIT=, RESUME=; ~16 h)
+make overnight                                # the same, detached with crash recovery
+make grade RUN=<run-id> && make calibrate RUN=<run-id>   # hand-grade, then judge agreement
+make check                                    # ruff + pytest
 ```
 
 `LLM_PROVIDER=ollama` is the default and costs nothing; `LLM_PROVIDER=anthropic` uses Claude (see

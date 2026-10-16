@@ -1,11 +1,11 @@
 #!/bin/bash
 # Unattended baseline run: the judge set, then the calibration sheet, then the auto set.
 #
-#   nohup evals/overnight.sh > results/overnight.log 2>&1 &
+#   make overnight   (runs: nohup evals/overnight.sh > results/overnight-<stamp>.log 2>&1 &)
 #
 # Survives the terminal or Claude session closing (nohup), keeps the Mac awake (caffeinate), starts
 # Ollama if it isn't running, and resumes the run after a crash, up to MAX_ATTEMPTS times per stage.
-# Everything is logged with timestamps; `tail -f results/overnight.log` to watch.
+# Everything is logged with timestamps; `tail -f` the log to watch.
 set -u
 cd "$(dirname "$0")/.."
 export PATH="/usr/bin:/opt/homebrew/bin:$PATH"  # the git and brew in /usr/local are broken here
