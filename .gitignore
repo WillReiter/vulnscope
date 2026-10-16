@@ -6,3 +6,5 @@ __pycache__/
 .env
 OUTLINE.md
 results/*.log
+results/*.json
+results/*.jsonl

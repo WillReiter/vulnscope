@@ -1,0 +1,108 @@
+# Results
+
+Eval runs, newest first. Each run writes `<run-id>.jsonl` (one record per item, as it goes),
+`<run-id>.json` (records plus summary) and `<run-id>.md` (summary per slice). The run ID is the
+UTC date plus the git SHA. As with smoke outputs, run files are never edited afterwards;
+corrections go here.
+
+Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
+latency and cost delta.
+
+## Baseline · `2026-10-15-8c8291f`
+
+**Setup:** the Phase 1 pipeline, unchanged. `bge-small-en-v1.5` embeddings, top 20 by cosine
+similarity (scored for retrieval), top 5 shown to `qwen3:8b` via Ollama (thinking off,
+temperature 0). Judge: `qwen3:8b` with thinking on (see DECISIONS, "Judge sampling" and "Fixed
+scores for declines"). 2,000 auto-graded items and 250 judge-graded items, run locally from
+2026-10-15 07:55 to 23:45 CDT, at a cost of $0.
+
+**Status:** auto-set numbers are final. Judge numbers are **provisional** until calibration
+(`evals/calibration/2026-10-15-8c8291f.jsonl`) is graded and scored.
+
+| slice | n | R@5 | R@20 | MRR | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| cwe | 500 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | – | – | – | – |
+| version-in | 500 | 0.160 | 0.258 | 0.112 | 0.158 | – | 0.000 | – | – | – | – |
+| version-out | 500 | 0.152 | 0.252 | 0.112 | 0.060 | – | 0.006 | – | – | – | – |
+| package-below | 500 | 0.377 | 0.509 | 0.508 | 0.116 | 0.371 | 0.008 | – | – | – | – |
+| explain | 100 | 0.170 | 0.250 | 0.124 | – | – | 0.000 | 0.81 | 1.64 | 4.82 | 1.68 |
+| recent | 100 | 0.070 | 0.160 | 0.040 | – | – | 0.000 | 0.92 | 1.31 | 4.84 | 1.28 |
+| unanswerable | 50 | – | – | – | – | – | 0.000 | 0.94 | 4.92 | 5.00 | 5.00 |
+| **all** | 2,250 | 0.168 | 0.250 | 0.174 | 0.084 | 0.186 | 0.003 | 0.88 | 2.16 | 4.86 | 2.18 |
+
+**Latency and tokens:** p50 8.5 s and p95 53.6 s per answer (retrieval about 0.2 s; the rest is
+local generation on a 16 GB M-series Mac). 3,206 input and 65 output tokens per answer on
+average. The judge adds a median of 74 s per item. Cost is $0 in all cases.
+
+### The one-line diagnosis
+
+**The baseline fails at retrieval, not generation.** When the right advisory reaches the top 5,
+the answers are good: judge correctness is 4.76 on `explain` (17 items) and 4.86 on `recent`
+(7 items), and none of those answers is a decline. When it doesn't, the model declines (88% of
+judge items) rather than inventing an answer, and hallucination stays at 0.3%. Every judge
+question and nearly every auto question names a CVE or GHSA ID, and dense retrieval can't
+match an ID string.
+
+### Worst slices, from 10 failures each
+
+**`cwe` (exact 0.000, 500/500 failed).** Every question is of the form "What CWE is
+CVE-2019-10383?", and recall@20 is 0 on all 500. It isn't missing text: in a check of 100
+items, the correct advisory's chunk contained the asked ID every time. But a bare ID carries no
+meaning for `bge-small`, so the query embedding lands near whatever chunks are densest in
+"CVE-…" strings. Five "hub" advisories fill 1,194 of the 2,500 top-5 slots: .NET runtime
+advisories (`GHSA-38fq-h5hc-gwv8`, `GHSA-3qf9-qxfj-4whc`, …) whose summaries repeat a CVE ID. All
+10 sampled failures were clean declines ("The provided advisories do not contain information
+about CVE-…"), so the model behaves correctly given what it was shown. *Phase 3 fix: the
+exact-ID fast path and full-text search (experiment 1).*
+
+**`version-out` (exact 0.060, 470/500 failed).** There are two failures here:
+1. *Retrieval (421 of 500):* the advisory isn't retrieved and the model declines with no verdict.
+   This is the same ID-matching problem as `cwe`. Seven of the 10 sampled failures were this.
+2. *Version reasoning (51 of 76 retrieved items wrong):* given the right advisory, the model is
+   right only 33% of the time on versions outside the range, against 84% (67/80) on versions
+   inside it. It leans toward "yes": it says the **fix version itself** is affected while quoting
+   "patched in 3.1.7" (`auto-0664`, `auto-0678`, `auto-0874`), compares versions wrongly ("1.9.0 is
+   earlier than 1.8.2", `auto-0702`), and answers "Yes, … is affected" with no reasoning at all
+   (`auto-0656`, `auto-0762`). The same comparison errors show up in the `version-in` misses in
+   the other direction ("2.8.2 is earlier than 2.14.0, so it is not affected", `auto-1263`).
+   *Phase 3 fix: `version_in_range` (experiment 5) replaces the model's version arithmetic.*
+
+**`recent` (judge correctness 1.31, 92/100 at 2 or below).** recall@5 is 0.07, the lowest of any
+slice, and all 10 sampled failures are declines on a CVE the retriever didn't find. These
+advisories postdate both models' training data, so nothing can be answered from memory. This
+slice measures retrieval and nothing else, which makes it the cleanest before/after test for
+experiment 1. One sampled decline got faithfulness 1 from the judge (`judge-120`), which looks
+like a judge error. Calibration will show whether that's common.
+
+### Other findings
+
+- **`package-below` is the best slice (R@5 0.377)** because its questions name a package, which
+  the embeddings can match. The answers are cautious: mean precision 0.56, recall 0.31, 58/500
+  exact. With only 5 of a package's advisories shown, the model can't list the rest. Fixed
+  chunking with package metadata (experiment 2) and the reranker (3) are aimed at this.
+- **Hallucination is rare and mostly ID-shaped.** 7 of 2,250 answers: 4 fake IDs (two CVE IDs that
+  exist nowhere in the database, one invented GHSA, and the literal placeholder
+  `GHSA-xxxx-xxxx-xxxx`) and 3
+  ungrounded versions. Another 4 answers cite real advisories that weren't shown to the model,
+  so they came from memory.
+- **Synthetic boundary versions don't distort the version slices.** The 140 items with a
+  made-up neighbor version score the same as or better than real ones (version-in 0.26 vs 0.14,
+  version-out 0.09 vs 0.06), because they're mostly npm, where retrieval does slightly better.
+- **Known scorer limitation (yes/no):** an answer that says both "is not affected" and "versions
+  before X are vulnerable" counts as no verdict, so a few correct answers score as wrong
+  (`auto-0846`, `auto-0730`, `auto-0828`). Reading the verdict from the first sentence that has
+  one would move exact by about +0.01 on each version slice, but it misreads about as many
+  hedged answers the other way. The scorer is left as it is; the effect is under 1.5 points.
+
+### Before the baseline is final
+
+- [ ] Grade the calibration sheet (`uv run python -m evals.calibrate grade 2026-10-15-8c8291f`)
+- [ ] `calibrate score`: the answered stratum needs at least 85% agreement within ±1
+- [ ] Update the judge columns above with the result, or note how far to trust them
+
+## Failed run · `2026-10-15-623688b`
+
+Stopped after 5 of 250 judge items (2026-10-14 23:25 to 2026-10-15 02:16 CDT). At temperature
+0, the judge's thinking looped forever on `judge-006` and timed out on all 10 attempts. Fixed
+in `8c8291f` (see DECISIONS, "Judge sampling"). The 5 graded items aren't used. Log:
+`2026-10-15-623688b.overnight.log`.
