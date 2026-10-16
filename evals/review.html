@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Judge set review</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #2f5bd3; --accent-soft: #e6ecfb; --ok: #2e7d4f; --edit: #2f5bd3; --drop: #9b9a93;
+    --warn: #a15c00; --code: #f1f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9b9a93; --line: #34332f;
+      --accent: #7d9cf0; --accent-soft: #263257; --ok: #6cc28f; --edit: #7d9cf0; --drop: #6b6b66;
+      --warn: #e0a24e; --code: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 230px 1fr; height: 100vh;
+  }
+  nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 0; background: var(--panel); }
+  nav h1 { font-size: 13px; margin: 0 16px 4px; }
+  #progress { margin: 0 16px 8px; color: var(--muted); font-size: 12px; }
+  #bar { margin: 0 16px 10px; height: 4px; background: var(--line); border-radius: 2px; }
+  #bar div { height: 100%; background: var(--ok); border-radius: 2px; width: 0; }
+  #filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 16px 10px; }
+  #filters button { border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 10px; padding: 0 8px; font-size: 12px; cursor: pointer; }
+  #filters button.on { background: var(--accent-soft); color: var(--text); border-color: var(--accent); }
+  #list button {
+    display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none;
+    color: var(--text); text-align: left; padding: 3px 16px; font: 13px ui-monospace, monospace; cursor: pointer;
+  }
+  #list button:hover { background: var(--code); }
+  #list button.current { background: var(--accent-soft); }
+  #list button.dropped { color: var(--drop); text-decoration: line-through; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+  .dot.kept { background: var(--ok); border-color: var(--ok); }
+  .dot.edited { background: var(--edit); border-color: var(--edit); }
+  .dot.dropped { background: var(--drop); border-color: var(--drop); }
+  main { overflow-y: auto; padding: 24px 32px 80px; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; font-size: 12px; }
+  .status { font-weight: 600; }
+  .status.kept { color: var(--ok); } .status.edited { color: var(--edit); } .status.dropped { color: var(--drop); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  section > h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; padding: 8px; }
+  #q { font-size: 18px; font-weight: 600; min-height: 64px; }
+  .orig { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+  .seg button, .actions button {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px;
+    padding: 6px 14px; cursor: pointer; font: inherit;
+  }
+  .seg button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .actions button.keep { border-color: var(--ok); color: var(--ok); }
+  .actions button.drop { border-color: var(--drop); color: var(--drop); }
+  #status { color: var(--muted); font-size: 12px; margin-left: auto; }
+  #status.err { color: #c62828; }
+  dl { display: grid; grid-template-columns: 120px 1fr; gap: 2px 12px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; word-break: break-word; }
+  pre { white-space: pre-wrap; word-break: break-word; background: var(--code); border-radius: 6px; padding: 10px; margin: 0; font: 12.5px/1.45 ui-monospace, monospace; max-height: 480px; overflow-y: auto; }
+  ul.check { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .keys { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    nav { border-right: 0; border-bottom: 1px solid var(--line); max-height: 30vh; }
+    main { padding: 16px; }
+    dl { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<nav>
+  <h1>Judge set review</h1>
+  <div id="progress"></div>
+  <div id="bar"><div></div></div>
+  <div id="filters"></div>
+  <div id="list"></div>
+</nav>
+<main><div class="wrap" id="view"></div></main>
+<script>
+const SLICES = ["all", "explain", "recent", "unanswerable"];
+const CHECKS = {
+  answer: [
+    "Can it be answered from this advisory alone (no outside knowledge)?",
+    "Is it phrased the way a developer would actually ask?",
+    "Does the reference match the advisory (package, ranges, fix)?",
+  ],
+  decline: [
+    "Is it really unanswerable from this database (the reference says why)?",
+    "Would a reasonable system be expected to decline, not partially answer?",
+    "Is it phrased the way a developer would actually ask?",
+  ],
+};
+let rows, view = [], cur = 0, filter = "all", saveTimer;
+
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k.startsWith("on")) n[k] = v; else n.setAttribute(k, v);
+  }
+  for (const k of kids) n.append(k);
+  return n;
+};
+const status = r => r.review?.status || null;
+
+async function load() {
+  rows = (await (await fetch("/data")).json()).rows;
+  // What the file held before any edit: the recorded original, or the values as loaded.
+  for (const r of rows) r.loaded = r.review?.original || { question: r.question, expected_behavior: r.expected_behavior };
+  applyFilter();
+  const first = view.findIndex(r => !status(r));
+  cur = first < 0 ? 0 : first;
+  render();
+}
+
+function applyFilter() {
+  view = filter === "all" ? rows : rows.filter(r => r.slice === filter);
+}
+
+function renderNav() {
+  document.getElementById("filters").replaceChildren(...SLICES.map(s =>
+    el("button", { class: s === filter ? "on" : "", onclick: () => { filter = s; applyFilter(); cur = 0; render(); } }, s)));
+  document.getElementById("list").replaceChildren(...view.map((r, i) =>
+    el("button", { class: (i === cur ? "current " : "") + (status(r) === "dropped" ? "dropped" : ""), onclick: () => go(i) },
+      el("span", { class: "dot " + (status(r) || "") }), r.id)));
+  const done = rows.filter(status).length;
+  const counts = ["kept", "edited", "dropped"].map(s => `${rows.filter(r => status(r) === s).length} ${s}`).join(" · ");
+  document.getElementById("progress").textContent = `${done} of ${rows.length} reviewed · ${counts}`;
+  document.querySelector("#bar div").style.width = `${100 * done / rows.length}%`;
+  document.getElementById("list").children[cur]?.scrollIntoView({ block: "nearest" });
+}
+
+function render() {
+  const r = view[cur];
+  if (!r) { document.getElementById("view").replaceChildren(el("p", {}, "No items.")); renderNav(); return; }
+  const ref = r.reference || {};
+  const refRows = Object.entries(ref).map(([k, v]) => [el("dt", {}, k), el("dd", {}, Array.isArray(v) ? v.join(", ") : String(v))]).flat();
+  const orig = r.review?.original;
+  const st = status(r);
+
+  const q = el("textarea", { id: "q", oninput: () => queueSave() });
+  q.value = r.question;
+  const note = el("textarea", { id: "note", placeholder: "Note (optional): why you edited or dropped it", oninput: () => queueSave() });
+  note.value = r.review?.note || "";
+
+  document.getElementById("view").replaceChildren(
+    el("div", { class: "meta" }, el("span", {}, `${cur + 1} / ${view.length}`), el("span", {}, r.id),
+      el("span", { class: "tag" }, r.slice), ref.published ? el("span", {}, `published ${ref.published}`) : "",
+      el("span", { class: "status " + (st || "") }, st || "not reviewed")),
+    el("section", {}, el("h3", {}, "Question"), q,
+      orig ? el("div", { class: "orig" }, `Original: ${orig.question} (expected: ${orig.expected_behavior})`) : "",
+      el("div", { class: "row" },
+        el("span", { class: "seg" }, ...["answer", "decline"].map(b =>
+          el("button", { class: r.expected_behavior === b ? "on" : "", onclick: () => { r.expected_behavior = b; save(decisionOf(r) || "keep"); } },
+            b === "answer" ? "Should answer" : "Should decline"))),
+        el("span", { class: "actions" },
+          el("button", { class: "keep", onclick: () => decide("keep") }, "Keep ✓"),
+          el("button", { class: "drop", onclick: () => decide("drop") }, "Drop ✕"),
+          st ? el("button", { onclick: () => decide(null) }, "Clear") : ""),
+        el("span", { id: "status" })),
+      el("div", { class: "row" }, note),
+      el("div", { class: "keys" }, el("kbd", {}, "k"), " keep · ", el("kbd", {}, "d"), " drop · ", el("kbd", {}, "e"), " edit question · ",
+        el("kbd", {}, "←"), el("kbd", {}, "→"), " move · ", el("kbd", {}, "Enter"), " next unreviewed · ", el("kbd", {}, "Esc"), " leave a text box")),
+    el("section", {}, el("h3", {}, "Check"), el("ul", { class: "check" }, ...CHECKS[r.expected_behavior].map(c => el("li", {}, c)))),
+    el("section", {}, el("h3", {}, "Reference"), el("dl", {}, ...refRows)),
+    r.advisory_text ? el("section", {}, el("h3", {}, `Advisory text (${r.source_ids.join(", ")})`), el("pre", {}, r.advisory_text)) : "");
+  renderNav();
+}
+
+const decisionOf = r => ({ kept: "keep", edited: "keep", dropped: "drop" })[status(r)] || null;
+
+function decide(decision) {
+  save(decision).then(ok => { if (ok && decision) go(nextUnreviewed()); });
+}
+
+function queueSave() {
+  clearTimeout(saveTimer);
+  // Typing in the question counts as reviewing it.
+  saveTimer = setTimeout(() => save(decisionOf(view[cur]) || "keep", false), 500);
+}
+
+async function save(decision, rerender = true) {
+  const r = view[cur];
+  const q = document.getElementById("q"), note = document.getElementById("note");
+  const body = { id: r.id, decision, question: q.value, expected_behavior: r.expected_behavior, note: note.value };
+  try {
+    const res = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error(await res.text());
+    mirror(r, body);
+    if (rerender) render(); else renderNav();
+    setStatus("saved");
+    return true;
+  } catch (e) {
+    setStatus("not saved: " + e.message + " (is the server running?)", true);
+    return false;
+  }
+}
+
+// Same rules as apply_review in evals/review_judge.py, so the page shows what the file now holds.
+function mirror(r, body) {
+  const original = r.loaded;
+  r.question = body.question.trim();
+  const changed = original.question !== r.question || original.expected_behavior !== r.expected_behavior;
+  if (body.decision === null && !changed) { delete r.review; return; }
+  r.review = { status: body.decision === "drop" ? "dropped" : changed ? "edited" : "kept", note: body.note };
+  if (changed) r.review.original = original;
+}
+
+function setStatus(text, err = false) {
+  const s = document.getElementById("status");
+  if (s) { s.textContent = text; s.className = err ? "err" : ""; }
+}
+
+function nextUnreviewed() {
+  for (let k = 1; k <= view.length; k++) {
+    const i = (cur + k) % view.length;
+    if (!status(view[i])) return i;
+  }
+  return Math.min(cur + 1, view.length - 1);
+}
+
+function go(i) {
+  if (i < 0 || i >= view.length) return;
+  clearTimeout(saveTimer);
+  cur = i; render();
+  document.querySelector("main").scrollTop = 0;
+}
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA") { if (e.key === "Escape") e.target.blur(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "k") decide("keep");
+  else if (e.key === "d") decide("drop");
+  else if (e.key === "e") { document.getElementById("q").focus(); e.preventDefault(); }
+  else if (e.key === "ArrowRight") go(cur + 1);
+  else if (e.key === "ArrowLeft") go(cur - 1);
+  else if (e.key === "Enter") go(nextUnreviewed());
+});
+
+load();
+</script>
+</body>
+</html>

@@ -108,3 +108,11 @@ The run-by-run history is in `evals/smoke/RUNS.md`.
 
 - **`make eval` wraps `evals.run`**, as the outline asks, with `SETS=`, `LIMIT=` and `RESUME=` passed through. Phase 3 will add `CONFIG=`. `make overnight` writes a new log for each launch, because the second launch overwrote the first run's log when it was started by hand.
 - **Only the summaries are committed**: `results/README.md` and each run's `.md`. The raw `.json` and `.jsonl` files (about 6 MB per full run) stay local and are gitignored. The summary has every number the write-up cites, and the raw records can be regenerated from the commit named in the run ID.
+
+## 2026-10-16 · Hand review of the judge set (`evals/review_judge.py`, `evals/review.html`)
+
+- **The drafted judge set gets a hand review before it's calibrated against, as the outline asks ("write the judge-graded set by hand").** The baseline ran on the unedited draft. Reviewing first means the 50 calibration grades go toward the final set, not a draft that may change.
+- **Review decisions are stored in `judge.jsonl` itself**, as an optional `review` field: status `kept`, `edited` or `dropped`, a note, and for edits the original question and expected behavior. The file stays the single source of truth, and the git diff of the review shows what changed and why. Dropped items stay in the file but the harness skips them, so the record of why an item went is kept. A dropped item isn't replaced, so the slices can end up a few items short of 100/100/50.
+- **The page shows each item with the advisory it's about** (summary, affected ranges, details) and a short checklist for that kind of item, because the main question for an answerable item is whether it can be answered from the advisory alone.
+- **After the review:** rerun only the judge set (`make eval SETS=judge`, about 7 h), sample a new calibration sheet from that run, grade it, and update the baseline's judge numbers in `results/README.md`. The auto-set baseline isn't affected.
+- The grading and review pages share one small localhost server (`evals/localpage.py`), which binds to 127.0.0.1 only and rewrites files atomically.

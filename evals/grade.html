@@ -98,7 +98,7 @@ const el = (tag, attrs = {}, ...kids) => {
 const graded = r => DIMS.filter(d => r.human[d] != null).length;
 
 async function load() {
-  sheet = await (await fetch("/sheet")).json();
+  sheet = await (await fetch("/data")).json();
   rows = sheet.rows;
   document.getElementById("run").textContent = sheet.run_id;
   const first = rows.findIndex(r => graded(r) < 3);
@@ -166,7 +166,7 @@ function queueSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400
 async function save() {
   const r = rows[cur], status = document.getElementById("status");
   try {
-    const res = await fetch("/grade", { method: "POST", headers: { "Content-Type": "application/json" },
+    const res = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: r.id, human: r.human, note: r.note || "" }) });
     if (!res.ok) throw new Error(await res.text());
     status.className = ""; status.textContent = "saved";

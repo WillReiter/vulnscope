@@ -14,6 +14,7 @@ uv run uvicorn api.main:app --port 8000       # POST /ask, GET /health
 make smoke                                    # smoke questions against the running API
 make eval                                     # full eval suite (SETS=, LIMIT=, RESUME=; ~16 h)
 make overnight                                # the same, detached with crash recovery
+make review                                   # hand-review the judge set in the browser
 make grade RUN=<run-id> && make calibrate RUN=<run-id>   # hand-grade, then judge agreement
 make check                                    # ruff + pytest
 ```

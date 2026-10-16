@@ -21,14 +21,13 @@ import json
 import os
 import random
 import sys
-import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psycopg
 
 from api import rag
 from evals.judge import RUBRIC
+from evals.localpage import serve, write_jsonl
 from ingest.__main__ import DEFAULT_DSN
 
 ROOT = Path(__file__).parent.parent
@@ -103,7 +102,7 @@ def sample(run_id: str) -> None:
                 }
             )
     SHEETS.mkdir(exist_ok=True)
-    out.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    write_jsonl(out, rows)
     print(f"wrote {len(rows)} items to {out}; grade them with `calibrate grade {run_id}`")
 
 
@@ -113,55 +112,22 @@ def grade(run_id: str, port: int) -> None:
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     by_id = {row["id"]: row for row in rows}
 
-    def save() -> None:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text("".join(json.dumps(row) + "\n" for row in rows))
-        tmp.replace(path)
+    def data() -> dict:
+        # The stratum would hint at the decline rule's scores, so the page doesn't get it.
+        public = [{k: v for k, v in row.items() if k != "stratum"} for row in rows]
+        return {"run_id": run_id, "rubric": RUBRIC, "rows": public}
 
-    class Handler(BaseHTTPRequestHandler):
-        def send(self, status: int, body: bytes, kind: str) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    def save(body: dict) -> str | None:
+        row = by_id.get(body.get("id"))
+        valid = (None, 1, 2, 3, 4, 5)
+        if row is None or any(body["human"].get(d) not in valid for d in DIMENSIONS):
+            return "bad grade"
+        row["human"] = {d: body["human"].get(d) for d in DIMENSIONS}
+        row["note"] = str(body.get("note", ""))
+        write_jsonl(path, rows)
+        return None
 
-        def do_GET(self) -> None:
-            if self.path == "/":
-                self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-            elif self.path == "/sheet":
-                # The stratum would hint at the decline rule's scores, so the page doesn't get it.
-                public = [{k: v for k, v in row.items() if k != "stratum"} for row in rows]
-                body = {"run_id": run_id, "rubric": RUBRIC, "rows": public}
-                self.send(200, json.dumps(body).encode(), "application/json")
-            else:
-                self.send(404, b"not found", "text/plain")
-
-        def do_POST(self) -> None:
-            data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            row = by_id.get(data.get("id"))
-            ok = row is not None and all(
-                data["human"].get(d) in (None, 1, 2, 3, 4, 5) for d in DIMENSIONS
-            )
-            if not ok:
-                self.send(400, b"bad grade", "text/plain")
-                return
-            row["human"] = {d: data["human"].get(d) for d in DIMENSIONS}
-            row["note"] = str(data.get("note", ""))
-            save()
-            self.send(204, b"", "text/plain")
-
-        def log_message(self, *args) -> None:  # keep the terminal quiet
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    url = f"http://127.0.0.1:{port}/"
-    print(f"grading {path.name} at {url}; scores save as you go. Ctrl-C to stop.")
-    webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+    serve(PAGE, data, save, port, f"grading {path.name}")
 
 
 def score(run_id: str) -> None:

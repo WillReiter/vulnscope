@@ -63,6 +63,8 @@ def load_items(sets: list[str], limit: int | None) -> list[dict]:
         rows = [json.loads(line) for line in (DATA / f"{name}.jsonl").read_text().splitlines()]
         per_slice = defaultdict(int)
         for row in rows:
+            if row.get("review", {}).get("status") == "dropped":  # see evals/review_judge.py
+                continue
             if limit and per_slice[row["slice"]] >= limit:
                 continue
             per_slice[row["slice"]] += 1

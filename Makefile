@@ -4,6 +4,7 @@
 #   make eval SETS=judge      one set; LIMIT=5 for the first 5 items per slice
 #   make eval RESUME=<run-id> continue an interrupted run
 #   make overnight            full suite, detached, with crash recovery (see evals/overnight.sh)
+#   make review               hand-review the judge set (evals/data/judge.jsonl)
 #   make grade RUN=<run-id>   hand-grade the calibration sheet; then make calibrate RUN=<run-id>
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
@@ -11,7 +12,7 @@ export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/lo
 SETS ?= auto,judge
 EVAL_ARGS = --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
-.PHONY: eval overnight smoke sample grade calibrate test lint check
+.PHONY: eval overnight smoke review sample grade calibrate test lint check
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -23,6 +24,9 @@ overnight:  # a log per launch, so a relaunch never overwrites the last one
 
 smoke:
 	uv run python -m evals.smoke.run
+
+review:
+	uv run python -m evals.review_judge
 
 sample:
 	uv run python -m evals.calibrate sample $(RUN)
