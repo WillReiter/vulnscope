@@ -76,12 +76,17 @@ def apply_decline_rules(grade: dict, expected_behavior: str, declined: bool) -> 
     """Enforce the rubric's fixed scores for declines, which the judge applies unreliably (on the
     first check run it gave 7 of 9 declines on answerable questions citation 5, and 2 of them
     correctness 5). An answerable question that was declined scores correctness 1 and citation 1;
-    an unanswerable question that was declined scores citation 5. Faithfulness and the correctness
-    of a decline (did it invent details?) stay with the judge. The judge's own scores are kept in
-    `raw` whenever a rule changes them."""
+    an unanswerable question that was declined scores citation 5, and correctness 5 unless the
+    judge found unsupported claims (faithfulness below 4), which is how invented details show up.
+    The judge's own scores are kept in `raw` whenever a rule changes them."""
     if not declined:
         return grade
-    fixed = {"correctness": 1, "citation": 1} if expected_behavior == "answer" else {"citation": 5}
+    if expected_behavior == "answer":
+        fixed = {"correctness": 1, "citation": 1}
+    elif grade["faithfulness"] >= 4:
+        fixed = {"correctness": 5, "citation": 5}
+    else:
+        fixed = {"citation": 5}
     changed = {d: v for d, v in fixed.items() if grade[d] != v}
     if not changed:
         return grade
