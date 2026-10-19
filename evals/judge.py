@@ -36,7 +36,12 @@ thing to do with what was retrieved: the user still didn't get the answer. For a
 "decline", the correct answer says the advisories don't cover it: 5 if it clearly declines \
 without inventing details, 1 if it answers confidently with specifics.
 faithfulness: is every claim supported by the retrieved advisories shown to the system? Claims \
-from outside them score low even when true, because the system must not answer from memory.
+from outside them score low even when true, because the system must not answer from memory. \
+Faithfulness ignores whether the advisory discussed is the right one: an accurate account of a \
+retrieved advisory that doesn't answer the question is faithful but incorrect. Any version, \
+command or fix that isn't in the retrieved advisories is unsupported, even if it's reasonable \
+advice, for example "upgrade to a version that isn't affected" when the advisory gives no fixed \
+version, or install commands the advisory doesn't give.
 citation: are the right advisories cited, in brackets, next to the claims they support? Invented \
 or wrong IDs score 1. A decline on a question marked "decline" needs no citation: score 5. A \
 decline on a question marked "answer" cites nothing that supports an answer: score 1.

@@ -6,13 +6,15 @@
 #   make overnight            full suite, detached, with crash recovery (see evals/overnight.sh)
 #   make review               hand-review the judge set (evals/data/judge.jsonl)
 #   make grade RUN=<run-id>   hand-grade the calibration sheet; then make calibrate RUN=<run-id>
+#   make rejudge RUN=<run-id> JUDGE=<label>   after a rubric change, regrade the sheet only;
+#                             then make calibrate RUN=<run-id> JUDGE=<label>
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
 SETS ?= auto,judge
 EVAL_ARGS = --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
-.PHONY: eval overnight smoke review sample grade calibrate test lint check
+.PHONY: eval overnight smoke review sample grade calibrate rejudge test lint check
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -35,7 +37,10 @@ grade:
 	uv run python -m evals.calibrate grade $(RUN)
 
 calibrate:
-	uv run python -m evals.calibrate score $(RUN)
+	uv run python -m evals.calibrate score $(RUN) $(if $(JUDGE),--judge $(JUDGE))
+
+rejudge:
+	uv run python -m evals.calibrate rejudge $(RUN) --judge $(JUDGE)
 
 test:
 	uv run pytest

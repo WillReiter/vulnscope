@@ -8,6 +8,25 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Judge-set rerun · `2026-10-16-45a4de5`
+
+**Setup:** the baseline pipeline and judge, unchanged, on the reviewed judge set (249 items;
+`judge-159` dropped, see DECISIONS, "Judge set review: done by Claude"). Judge items only; the
+auto set wasn't rerun. Run locally from 2026-10-16 00:08 to 07:12 CDT in one attempt, with 0
+answer or judge errors, at $0. Its calibration sheet,
+`evals/calibration/2026-10-16-45a4de5.jsonl` (50 items), replaces the `8c8291f` one.
+
+| slice | n | R@5 | R@20 | MRR | halluc. | declined | J-correct | J-faithful | J-cite |
+|---|---|---|---|---|---|---|---|---|---|
+| explain | 100 | 0.170 | 0.250 | 0.124 | 0.000 | 0.81 | 1.64 | 4.82 | 1.68 |
+| recent | 99 | 0.061 | 0.152 | 0.037 | 0.000 | 0.93 | 1.28 | 4.84 | 1.24 |
+| unanswerable | 50 | – | – | – | 0.000 | 0.94 | 4.92 | 5.00 | 5.00 |
+| **all** | 249 | 0.116 | 0.201 | 0.081 | 0.000 | 0.88 | 2.16 | 4.86 | 2.17 |
+
+Within 0.03 of the baseline on every judge column: dropping one item and resampling the judge
+didn't move the numbers, so the judge is stable run to run. These become the baseline's judge
+numbers once calibration is scored.
+
 ## Baseline · `2026-10-15-8c8291f`
 
 **Setup:** the Phase 1 pipeline, unchanged. `bge-small-en-v1.5` embeddings, top 20 by cosine
@@ -17,7 +36,7 @@ scores for declines"). 2,000 auto-graded items and 250 judge-graded items, run l
 2026-10-15 07:55 to 23:45 CDT, at a cost of $0.
 
 **Status:** auto-set numbers are final. Judge numbers are **provisional** until calibration
-(`evals/calibration/2026-10-15-8c8291f.jsonl`) is graded and scored.
+is graded and scored, now on the sheet from the rerun above.
 
 | slice | n | R@5 | R@20 | MRR | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -96,8 +115,13 @@ like a judge error. Calibration will show whether that's common.
 
 ### Before the baseline is final
 
-- [ ] Grade the calibration sheet (`uv run python -m evals.calibrate grade 2026-10-15-8c8291f`)
-- [ ] `calibrate score`: the answered stratum needs at least 85% agreement within ±1
+- [x] Grade the calibration sheet from the rerun (`make grade RUN=2026-10-16-45a4de5`); the
+  `8c8291f` sheet is superseded
+- [x] `make calibrate RUN=2026-10-16-45a4de5`: the answered stratum needs at least 85%
+  agreement within ±1. Failed on faithfulness (79%) with the original rubric; passes with the
+  tightened one (`JUDGE=rubric-v2`: 86% / 86% / 90% on answered rows, 92% / 92% / 94% on all
+  50). See DECISIONS, "Calibration round 1".
+- [ ] Rejudge the 249 judge items with the tightened rubric (the numbers above use the old one)
 - [ ] Update the judge columns above with the result, or note how far to trust them
 
 ## Failed run · `2026-10-15-623688b`

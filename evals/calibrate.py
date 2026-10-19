@@ -3,6 +3,8 @@
     uv run python -m evals.calibrate sample <run-id>   # write the grading sheet (no judge scores)
     uv run python -m evals.calibrate grade <run-id>    # grade it in the browser, before scoring
     uv run python -m evals.calibrate score <run-id>    # agreement between you and the judge
+    uv run python -m evals.calibrate rejudge <run-id> --judge <label>   # regrade the sheet only
+    uv run python -m evals.calibrate score <run-id> --judge <label>     # ...and score that
 
 The sheet (evals/calibration/<run-id>.jsonl) holds 50 judged answers from the run, stratified on
 whether the answer was a decline: every answer that wasn't a decline (up to 30), since only there
@@ -11,6 +13,10 @@ the 50 (on a declined answerable question those two scores are set by rule, see
 judge.apply_decline_rules, so agreement there checks the decline detector). Each row carries the
 advisory chunks the model was shown, so grading needs only the sheet. It deliberately leaves out
 the judge's scores, and the rows are shuffled, so nothing anchors the hand grades.
+
+After a rubric change, `rejudge` runs the current judge on the sheet's 50 rows alone (the same
+answers and chunks, so the hand grades still apply) and writes <run-id>.<label>.jsonl next to the
+sheet, in about 1.5 hours instead of a full rerun. `score --judge <label>` scores against it.
 
 Agreement is reported per dimension three ways (exact, within one point, and pass/fail, where 4 or
 5 is a pass), for all rows and for each stratum. The bar is 85% within one point.
@@ -26,6 +32,7 @@ from pathlib import Path
 import psycopg
 
 from api import rag
+from evals import judge
 from evals.judge import RUBRIC
 from evals.localpage import serve, write_jsonl
 from ingest.__main__ import DEFAULT_DSN
@@ -130,8 +137,39 @@ def grade(run_id: str, port: int) -> None:
     serve(PAGE, data, save, port, f"grading {path.name}")
 
 
-def score(run_id: str) -> None:
-    records = judged_records(run_id)
+def rejudge(run_id: str, label: str) -> None:
+    """Regrade the sheet's rows with the current rubric. Appends per row, so it resumes."""
+    sheet = [json.loads(line) for line in (SHEETS / f"{run_id}.jsonl").read_text().splitlines()]
+    out = SHEETS / f"{run_id}.{label}.jsonl"
+    done = (
+        {json.loads(line)["id"] for line in out.read_text().splitlines()} if out.exists() else set()
+    )
+    for n, row in enumerate(sheet, 1):
+        if row["id"] in done:
+            continue
+        prompt = judge.build_prompt(
+            row["question"],
+            row["expected_behavior"],
+            row["reference"],
+            row["reference_text"],
+            [(s["id"], s["content"]) for s in row["shown"]],
+            row["answer"],
+        )
+        grade = judge.apply_decline_rules(
+            judge.grade(prompt).to_dict(), row["expected_behavior"], row["stratum"] == "declined"
+        )
+        with out.open("a") as f:
+            f.write(json.dumps({"id": row["id"], "judge": grade}) + "\n")
+        print(f"{n}/{len(sheet)} {row['id']}", flush=True)
+    print(f"wrote {out}; score it with `calibrate score {run_id} --judge {label}`")
+
+
+def score(run_id: str, label: str | None = None) -> None:
+    if label:
+        path = SHEETS / f"{run_id}.{label}.jsonl"
+        records = {r["id"]: r for r in map(json.loads, path.read_text().splitlines())}
+    else:
+        records = judged_records(run_id)
     sheet = [json.loads(line) for line in (SHEETS / f"{run_id}.jsonl").read_text().splitlines()]
     missing = [row["id"] for row in sheet if None in row["human"].values()]
     if missing:
@@ -168,16 +206,21 @@ def score(run_id: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["sample", "grade", "score"])
+    parser.add_argument("command", choices=["sample", "grade", "score", "rejudge"])
     parser.add_argument("run_id")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--judge", help="label of a rejudge of the sheet (rejudge, score)")
     args = parser.parse_args()
     if args.command == "sample":
         sample(args.run_id)
     elif args.command == "grade":
         grade(args.run_id, args.port)
+    elif args.command == "rejudge":
+        if not args.judge:
+            sys.exit("rejudge needs --judge <label>")
+        rejudge(args.run_id, args.judge)
     else:
-        score(args.run_id)
+        score(args.run_id, args.judge)
 
 
 if __name__ == "__main__":
