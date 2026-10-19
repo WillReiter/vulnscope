@@ -8,6 +8,36 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Judge rejudge, rubric v2 · `2026-10-19-1dcce31-rejudge`
+
+**Setup:** the answers from `2026-10-16-45a4de5`, regraded with the faithfulness rubric that
+passed calibration (see DECISIONS, "Calibration round 1"), via `make rejudge-run`. Retrieval and
+auto-scores are unchanged. Run locally from 2026-10-18 19:36 to 2026-10-19 00:46 CDT in one
+attempt, with 0 judge errors, at $0. These are the baseline's judge numbers, with the decline
+rule correction below applied (the run's own files show the uncorrected scores).
+
+| slice | n | declined | J-correct | J-faithful | J-cite | J-correct, old rubric |
+|---|---|---|---|---|---|---|
+| explain | 100 | 0.81 | 1.68 | 4.82 | 1.68 | 1.64 |
+| recent | 99 | 0.93 | 1.25 | 4.93 | 1.20 | 1.28 |
+| unanswerable | 50 | 0.94 | 5.00 | 5.00 | 5.00 | 4.92 |
+| **all** | 249 | 0.88 | 2.18 | 4.90 | 2.16 | 2.16 |
+
+On the 29 answers that weren't declines, correctness is 4.62, faithfulness 4.55 and citation
+4.45 (4.59, 4.52 and 4.59 with the old rubric). The rubric change moves little, because 88% of
+answers are declines and most of their scores are set by rule.
+
+**Correction (2026-10-19):** as run, unanswerable correctness fell from 4.92 to 4.68 because
+the judge misread 4 clean declines as declines of answerable questions and gave them
+correctness 1. Its
+rationale says "the question was marked 'answer'", but they are marked `decline`. All 4 are
+famous CVEs outside this corpus: Heartbleed (CVE-2014-0160), the xz backdoor (CVE-2024-3094),
+EternalBlue (CVE-2017-0144) and PrintNightmare (CVE-2021-34527) (`judge-241`, `-243`, `-244`,
+`-249`). The old run made the same mistake on 1 item. The decline rule now gives a clean decline
+on an unanswerable question correctness 5 (see DECISIONS, "Correctness 5 for clean declines"),
+which fixes these 4 and changes nothing else. Recomputed from the saved scores: unanswerable
+correctness 4.68 → 5.00, all slices 2.11 → 2.18. Calibration agreement is unchanged.
+
 ## Judge-set rerun · `2026-10-16-45a4de5`
 
 **Setup:** the baseline pipeline and judge, unchanged, on the reviewed judge set (249 items;
@@ -35,8 +65,8 @@ temperature 0). Judge: `qwen3:8b` with thinking on (see DECISIONS, "Judge sampli
 scores for declines"). 2,000 auto-graded items and 250 judge-graded items, run locally from
 2026-10-15 07:55 to 23:45 CDT, at a cost of $0.
 
-**Status:** auto-set numbers are final. Judge numbers are **provisional** until calibration
-is graded and scored, now on the sheet from the rerun above.
+**Status:** auto-set numbers are final. The judge columns below are superseded: the baseline's
+judge numbers are those of `2026-10-19-1dcce31-rejudge` above, from the calibrated rubric.
 
 | slice | n | R@5 | R@20 | MRR | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -121,8 +151,9 @@ like a judge error. Calibration will show whether that's common.
   agreement within ±1. Failed on faithfulness (79%) with the original rubric; passes with the
   tightened one (`JUDGE=rubric-v2`: 86% / 86% / 90% on answered rows, 92% / 92% / 94% on all
   50). See DECISIONS, "Calibration round 1".
-- [ ] Rejudge the 249 judge items with the tightened rubric (the numbers above use the old one)
-- [ ] Update the judge columns above with the result, or note how far to trust them
+- [x] Rejudge the 249 judge items with the tightened rubric: `2026-10-19-1dcce31-rejudge`
+- [x] Update the judge columns above with the result, or note how far to trust them: superseded
+  by `2026-10-19-1dcce31-rejudge`, with the decline-rule correction noted there
 
 ## Failed run · `2026-10-15-623688b`
 
