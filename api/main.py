@@ -2,22 +2,38 @@
 
     uv run uvicorn api.main:app --port 8000
 
-Reads LLM_PROVIDER, OLLAMA_MODEL, ANTHROPIC_API_KEY and DATABASE_URL from the environment or a
-.env file; see .env.example.
+Serves the pipeline in VULNSCOPE_CONFIG (default configs/baseline.yaml). LLM_PROVIDER and
+OLLAMA_MODEL override its model for quick tries; eval runs ignore them and use only the config
+file. Also reads ANTHROPIC_API_KEY and DATABASE_URL, from the environment or a .env file; see
+.env.example.
 """
 
 import os
 from contextlib import asynccontextmanager
+from dataclasses import replace
 
 import anthropic
 import psycopg
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from api import rag
+from api import config, rag
 from api.embeddings import embed_query
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://vulnscope:vulnscope@localhost:5432/vulnscope")
+
+
+def api_config() -> config.Config:
+    cfg = config.load(os.environ.get("VULNSCOPE_CONFIG", config.BASELINE))
+    provider = os.environ.get("LLM_PROVIDER", cfg.llm_provider)
+    if provider != cfg.llm_provider:
+        cfg = replace(cfg, llm_provider=provider, llm_model=config.DEFAULT_MODELS[provider])
+    if "OLLAMA_MODEL" in os.environ and cfg.llm_provider == "ollama":
+        cfg = replace(cfg, llm_model=os.environ["OLLAMA_MODEL"])
+    return cfg
+
+
+CONFIG = api_config()
 
 
 @asynccontextmanager
@@ -31,14 +47,14 @@ app = FastAPI(title="VulnScope", lifespan=lifespan)
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
-    k: int = Field(default=rag.TOP_K, ge=1, le=50)
+    k: int = Field(default=CONFIG.top_k, ge=1, le=50)
 
 
 @app.post("/ask")
 def ask(req: AskRequest) -> dict:
     try:
         with psycopg.connect(DSN) as conn:
-            return rag.ask(conn, req.question, req.k).to_dict()
+            return rag.ask(conn, req.question, CONFIG, req.k).to_dict()
     except rag.LLMUnavailableError as e:
         raise HTTPException(502, str(e)) from e
     except rag.MissingCredentialsError as e:

@@ -125,6 +125,55 @@ The run-by-run history is in `evals/smoke/RUNS.md`.
 - **Caveat on the `fake-cve` kind:** 13 of the 20 "made-up" CVE IDs have numbers inside ranges that were densely assigned that year (e.g. CVE-2020-27778, CVE-2024-42170), so they probably exist outside this database. This can't be checked offline. The expected decline holds either way, since no advisory here describes them, but the write-up should call these "IDs not in the database", not "fake CVEs". The 7 out-of-range numbers (e.g. CVE-2019-51452) are certainly fake. Each affected item carries a review note.
 - Recent-slice duplication was checked and kept: n8n appears 6 times, open-webui 6 and nltk 4, and two js-yaml items have near-identical summaries (59868 and 59869). This matches how the corpus's recent advisories are spread, and near-duplicates are a fair test of whether retrieval picks the right one.
 
+## 2026-10-16 · Configurable pipeline (`api/config.py`, `configs/baseline.yaml`) — Phase 3 step 1
+
+- **Each variant is one YAML file in `configs/`, and `make eval CONFIG=configs/<name>.yaml` runs it without code changes**, as the outline asks. A config sets every stage an experiment can change: `retrieval`, `chunking`, `reranker`, `embedding_model`, `llm_provider`, `llm_model`, `top_k` and `retrieve_k`. The config's name is its file name. `configs/baseline.yaml` is the Phase 1 pipeline.
+- **Options that aren't built yet are rejected when the file loads**, and so are unknown or missing keys. A typo or an unbuilt option fails in a second, not hours into a run. Each experiment adds its option to `config.OPTIONS` when its code is built.
+- **Every run records its full config**, in the summary and in `results/<run-id>.config.json`, written at the start. A `--resume` with a different config is refused, so one results file can't mix two pipelines. Run IDs get the config name as a suffix (`2026-10-20-abc1234-hybrid`), except for the baseline, whose IDs keep their existing form.
+- **Eval runs use only the config file. The API also honours `LLM_PROVIDER` and `OLLAMA_MODEL`** for quick tries. Before this change, a `LLM_PROVIDER` left set in the shell would have silently switched an eval run to a paid model. Switching provider through the API picks that provider's default model.
+- **The refactor was checked to change nothing:** retrieval through the config returned exactly the same top 20 as the baseline run on 400 of 400 sampled items across all slices. A 4-item end-to-end run gave the same scores as before.
+
+## 2026-10-16 · Experiment 1 hypothesis: hybrid search with an exact-ID fast path
+
+Written before building or measuring anything, as the Phase 3 routine requires.
+
+- **Change:** `retrieval: hybrid`. First, an exact-ID fast path: advisories whose ID or aliases match a CVE, GHSA or PYSEC ID in the question go first, with every duplicate record of the vulnerability. Then the rest of the top `retrieve_k` comes from reciprocal rank fusion (k = 60) of dense retrieval and Postgres full-text search over the same chunks.
+- **Expected effect on retrieval:**
+  - Every slice whose questions name an ID (`cwe`, `version-in`, `version-out`, `explain`, `recent`) goes from recall@5 of 0.00–0.17 to above 0.95. The baseline review found that the correct chunk always contains the asked ID; dense search just can't match it.
+  - `package-below` names a package and no ID. It should gain modestly from full-text matching on the package name (recall@5 0.38 → about 0.45), though not from the fast path.
+  - The hub advisories (five .NET records that took 48% of `cwe` top-5 slots) should mostly disappear from results.
+- **Expected effect end to end** (needs the full run; not measured tonight):
+  - The decline rate on judge items falls from 88% to under 20%.
+  - `cwe` exact rises from 0.00 to over 0.70.
+  - `version-in` exact rises to about 0.8, near the 84% the baseline already scored when the advisory was retrieved.
+  - `version-out` rises less, to about 0.35, because of the model's lean toward "yes" (that's experiment 5's job).
+- **Cost:** retrieval latency goes up by a few tens of milliseconds. Generation dominates at about 8 s.
+- **Keep if** recall@5 and judge correctness both improve and hallucination doesn't rise.
+
+## 2026-10-16 · Experiment 1 build and retrieval preview: hybrid search
+
+Retrieval only (`make retrieval`, 2,249 items, no LLM). The full suite, which decides keep or revert, hasn't run yet.
+
+| slice | R@5 dense → hybrid | R@20 dense → hybrid | MRR dense → hybrid |
+|---|---|---|---|
+| cwe | 0.000 → **1.000** | 0.000 → 1.000 | 0.000 → 1.000 |
+| version-in | 0.160 → **1.000** | 0.258 → 1.000 | 0.112 → 1.000 |
+| version-out | 0.152 → **1.000** | 0.252 → 1.000 | 0.112 → 1.000 |
+| package-below | 0.377 → **0.449** | 0.509 → 0.722 | 0.508 → 0.573 |
+| explain | 0.170 → **1.000** | 0.250 → 1.000 | 0.124 → 1.000 |
+| recent | 0.061 → **1.000** | 0.152 → 1.000 | 0.037 → 1.000 |
+| all | 0.167 → **0.875** | 0.250 → 0.937 | 0.174 → 0.903 |
+
+Retrieval latency: p50 15 → 31 ms, p95 26 → 64 ms. That's negligible next to roughly 8 s of generation.
+
+- **The hypothesis held for retrieval.** Every slice that names an ID went above 0.95 (to 1.00), and `package-below` landed where predicted (0.45).
+- **An ablation on 600 items shows which part does what.** The exact-ID fast path accounts for all of the gain on ID questions (0.10 → 1.00). Full-text search alone barely helps them (0.16), because Postgres splits `CVE-2021-4307` into `cve`, `-2021` and `-4307`. Fusion is what lifts `package-below`. Neither retriever does it alone (dense 0.37, full-text 0.30), but fused they reach 0.44.
+- **Design choices:**
+  - The full-text index is a separate `chunk_search` table (`ingest.fts`), not a generated column on `chunks`. Adding the column would have rewritten `chunks` under an exclusive lock while a run was reading it.
+  - Postgres's `ts_rank` has no inverse document frequency, so lexemes found in more than 5% of chunks are left out of the query. That drops boilerplate like "cve", "package", "version" and "attack" (31–100% of chunks) and keeps names like `tensorflow` (4%). I didn't add template-specific stop words such as "explain", because that would tune the system to the eval set's phrasing.
+  - The exact-ID path uses two indexed lookups. A single query with an `&& (SELECT array_agg …)` subquery skipped the GIN index and took about 340 ms.
+- **Caveat for reading these numbers:** recall measures whether the right advisory was retrieved, not whether the answer is right. The auto set's questions almost all name an ID, so 1.00 here is close to guaranteed by design. The full run will show whether the model uses the advisory well, especially on `version-out`.
+
 ## 2026-10-18 · Calibration round 1, and a tighter faithfulness rubric (`evals/judge.py`, `evals/calibrate.py`)
 
 - **The first scoring of the hand grades failed the bar, mostly because of how declines were graded.** The grader gave honest declines on answerable questions correctness 5 and citation 5, where the rubric (and `apply_decline_rules`) says 1 and 1. After discussing it, the grader chose the rubric's reading: correctness measures whether the user got the answer, end to end, and an honest decline is already credited under faithfulness. Scoring an honest decline 5 would let a system that declines everything look perfect, and would hide retrieval gains in Phase 3. The 15 rows were set to 1/1 at the grader's decision, with a dated note on each row; their faithfulness grades are unchanged. The rule stays as it is.

@@ -1,6 +1,7 @@
-"""Naive RAG baseline: embed the question, take the top-k advisories by cosine, ask an LLM.
+"""RAG pipeline: retrieve advisories for a question, then ask an LLM to answer from them.
 
-The LLM is chosen by LLM_PROVIDER: "ollama" (default; a local model, free) or "anthropic".
+Every stage is chosen by a Config (api/config.py, configs/*.yaml). The baseline config is the
+Phase 1 pipeline: the top 5 advisories by cosine similarity, answered by a local model.
 """
 
 import os
@@ -14,16 +15,13 @@ import httpx
 import psycopg
 from pgvector.psycopg import register_vector
 
+from api.config import Config
 from api.embeddings import MODEL_NAME, embed_query
 
-PROVIDER = os.environ.get("LLM_PROVIDER", "ollama")
-ANTHROPIC_MODEL = "claude-opus-5-5"
 EFFORT = "medium"
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen3:8b")
 # Ollama's default context window is too small for five advisories plus the system prompt.
 OLLAMA_NUM_CTX = 16384
-TOP_K = 5
 
 SYSTEM_PROMPT = """\
 You answer questions about software security advisories for developers.
@@ -85,7 +83,20 @@ def client() -> anthropic.Anthropic:
     return anthropic.Anthropic()
 
 
-def retrieve(conn: psycopg.Connection, question: str, k: int = TOP_K) -> list[Source]:
+def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> list[Source]:
+    """The top k chunks for the question, by the config's retrieval mode."""
+    if cfg.embedding_model != MODEL_NAME:
+        raise ValueError(f"chunks are embedded with {MODEL_NAME}, not {cfg.embedding_model}")
+    if (cfg.chunking, cfg.reranker) != ("per-advisory", "none"):
+        raise ValueError(f"no retriever for {cfg.chunking}/{cfg.reranker}")
+    if cfg.retrieval == "dense":
+        return retrieve_dense(conn, question, k)
+    if cfg.retrieval == "hybrid":
+        return retrieve_hybrid(conn, question, k)
+    raise ValueError(f"no retriever for {cfg.retrieval}")
+
+
+def retrieve_dense(conn: psycopg.Connection, question: str, k: int) -> list[Source]:
     register_vector(conn)
     rows = conn.execute(
         "SELECT advisory_id, 1 - (embedding <=> %(q)s) AS score, content FROM chunks"
@@ -95,6 +106,92 @@ def retrieve(conn: psycopg.Connection, question: str, k: int = TOP_K) -> list[So
     return [Source(r[0], float(r[1]), r[2]) for r in rows]
 
 
+# Hybrid retrieval (Phase 3, experiment 1): exact IDs first, then dense and full-text search
+# merged by reciprocal rank fusion.
+RRF_K = 60  # the standard constant; damps the difference between ranks 1 and 2
+FUSION_DEPTH = 50  # candidates taken from each retriever before fusing
+COMMON_LEXEME_SHARE = 0.05  # lexemes in more chunks than this carry no signal; leave them out
+
+# Two indexed lookups (primary key and the GIN index on aliases): the advisories that are, or
+# alias, an asked ID; then every chunk for any ID those share, to reach duplicate records
+# (a GHSA and its PYSEC copies).
+EXACT_ID_SQL = """
+SELECT id, aliases FROM advisories WHERE id = ANY(%(ids)s) OR aliases && %(ids)s
+"""
+GROUP_CHUNKS_SQL = """
+SELECT c.advisory_id, c.content
+FROM chunks c JOIN advisories a ON a.id = c.advisory_id
+WHERE a.id = ANY(%(ids)s) OR a.aliases && %(ids)s
+"""
+
+FULLTEXT_SQL = """
+SELECT c.advisory_id, c.content
+FROM chunk_search s JOIN chunks c ON c.id = s.chunk_id
+WHERE s.tsv @@ to_tsquery('simple', %(q)s)
+ORDER BY ts_rank_cd(s.tsv, to_tsquery('simple', %(q)s)) DESC, c.advisory_id
+LIMIT %(k)s
+"""
+
+
+_lexeme_counts: tuple[dict[str, int], int] | None = None
+
+
+def lexeme_doc_counts(conn: psycopg.Connection) -> tuple[dict[str, int], int]:
+    """How many chunks each lexeme appears in (Postgres's ts_rank has no IDF of its own).
+    Computed once per process; about 1.5 s."""
+    global _lexeme_counts
+    if _lexeme_counts is None:
+        stat = "SELECT word, ndoc FROM ts_stat('SELECT tsv FROM chunk_search')"
+        counts = dict(conn.execute(stat).fetchall())
+        total = conn.execute("SELECT count(*) FROM chunk_search").fetchone()[0]
+        _lexeme_counts = (counts, total)
+    return _lexeme_counts
+
+
+def fulltext_query(conn: psycopg.Connection, question: str) -> str | None:
+    """An OR query over the question's distinctive lexemes, or None if it has none."""
+    lexemes = conn.execute(
+        "SELECT tsvector_to_array(to_tsvector('english', %s))", [question]
+    ).fetchone()[0]
+    counts, total = lexeme_doc_counts(conn)
+    keep = [w for w in lexemes if counts.get(w, 0) <= COMMON_LEXEME_SHARE * total]
+    if not keep:
+        return None
+    return " | ".join("'" + w.replace("'", "''") + "'" for w in keep)
+
+
+def retrieve_hybrid(conn: psycopg.Connection, question: str, k: int) -> list[Source]:
+    """Advisories named by ID in the question first (with their duplicate records), then the
+    rest by reciprocal rank fusion of dense and full-text rankings. Scores are fusion scores,
+    with named advisories above every fused one."""
+    ids = list(dict.fromkeys(ID_PATTERN.findall(question)))
+    out: list[Source] = []
+    if ids:
+        hits = conn.execute(EXACT_ID_SQL, {"ids": ids}).fetchall()
+        group = sorted({i for adv, aliases in hits for i in (adv, *aliases)})
+        rows = conn.execute(GROUP_CHUNKS_SQL, {"ids": group}).fetchall() if group else []
+        # Advisories named in the question first, then their duplicate records.
+        rows.sort(key=lambda r: (r[0] not in ids, r[0]))
+        out = [Source(adv, 1.0, content) for adv, content in rows][:k]
+    taken = {s.advisory_id for s in out}
+
+    dense = retrieve_dense(conn, question, FUSION_DEPTH)
+    query = fulltext_query(conn, question)
+    text = conn.execute(FULLTEXT_SQL, {"q": query, "k": FUSION_DEPTH}).fetchall() if query else []
+    fused: dict[str, float] = {}
+    contents = {}
+    for ranking in ([(s.advisory_id, s.content) for s in dense], text):
+        for rank, (adv, content) in enumerate(ranking, 1):
+            fused[adv] = fused.get(adv, 0.0) + 1 / (RRF_K + rank)
+            contents[adv] = content
+    for adv in sorted(fused, key=lambda a: (-fused[a], a)):
+        if len(out) >= k:
+            break
+        if adv not in taken:
+            out.append(Source(adv, fused[adv], contents[adv]))
+    return out
+
+
 def build_prompt(question: str, sources: list[Source]) -> str:
     docs = "\n\n".join(
         f'<advisory id="{s.advisory_id}">\n{s.content}\n</advisory>' for s in sources
@@ -102,10 +199,10 @@ def build_prompt(question: str, sources: list[Source]) -> str:
     return f"<advisories>\n{docs}\n</advisories>\n\nQuestion: {question}"
 
 
-def generate_anthropic(prompt: str) -> Generation:
+def generate_anthropic(prompt: str, model: str) -> Generation:
     try:
         response = client().beta.messages.create(
-            model=ANTHROPIC_MODEL,
+            model=model,
             max_tokens=16000,
             output_config={"effort": EFFORT},
             # Advisory text is security content; if a safety classifier declines, the API reruns
@@ -130,12 +227,12 @@ def generate_anthropic(prompt: str) -> Generation:
     )
 
 
-def generate_ollama(prompt: str) -> Generation:
+def generate_ollama(prompt: str, model: str) -> Generation:
     try:
         resp = httpx.post(
             f"{OLLAMA_URL}/api/chat",
             json={
-                "model": OLLAMA_MODEL,
+                "model": model,
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
@@ -149,7 +246,7 @@ def generate_ollama(prompt: str) -> Generation:
     except httpx.ConnectError as e:
         raise LLMUnavailableError(f"Ollama is not running at {OLLAMA_URL}") from e
     if resp.status_code == 404:
-        raise LLMUnavailableError(f"run `ollama pull {OLLAMA_MODEL}` first")
+        raise LLMUnavailableError(f"run `ollama pull {model}` first")
     resp.raise_for_status()
     body = resp.json()
     return Generation(
@@ -160,19 +257,19 @@ def generate_ollama(prompt: str) -> Generation:
     )
 
 
-def generate(prompt: str) -> Generation:
-    if PROVIDER == "anthropic":
-        return generate_anthropic(prompt)
-    if PROVIDER == "ollama":
-        return generate_ollama(prompt)
-    raise ValueError(f"unknown LLM_PROVIDER {PROVIDER!r}")
+def generate(prompt: str, cfg: Config) -> Generation:
+    if cfg.llm_provider == "anthropic":
+        return generate_anthropic(prompt, cfg.llm_model)
+    if cfg.llm_provider == "ollama":
+        return generate_ollama(prompt, cfg.llm_model)
+    raise ValueError(f"unknown llm_provider {cfg.llm_provider!r}")
 
 
-def answer(question: str, sources: list[Source], retrieval_ms: int = 0) -> Answer:
+def answer(question: str, sources: list[Source], cfg: Config, retrieval_ms: int = 0) -> Answer:
     """Generate an answer from already-retrieved sources (the eval harness retrieves more than
     it passes on, to score recall@20)."""
     t0 = time.perf_counter()
-    gen = generate(build_prompt(question, sources))
+    gen = generate(build_prompt(question, sources), cfg)
     generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))
@@ -192,7 +289,7 @@ def answer(question: str, sources: list[Source], retrieval_ms: int = 0) -> Answe
     )
 
 
-def ask(conn: psycopg.Connection, question: str, k: int = TOP_K) -> Answer:
+def ask(conn: psycopg.Connection, question: str, cfg: Config, k: int | None = None) -> Answer:
     t0 = time.perf_counter()
-    sources = retrieve(conn, question, k)
-    return answer(question, sources, round((time.perf_counter() - t0) * 1000))
+    sources = retrieve(conn, question, k or cfg.top_k, cfg)
+    return answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000))

@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 
 import psycopg
 
+from api import config as pipeline
 from api import rag
 from evals import judge
 from evals.run import RESULTS, Lookups, git_sha, load_items, markdown, summarize
@@ -41,6 +42,10 @@ def main() -> None:
     if partial.exists():
         done = {r["id"]: r for r in map(json.loads, partial.read_text().splitlines())}
 
+    # The run's own pipeline, so retrieval recovers what its model was shown. Runs from before
+    # configs existed used the baseline.
+    saved = RESULTS / f"{args.run_id}.config.json"
+    cfg = pipeline.Config(**json.loads(saved.read_text())) if saved.exists() else pipeline.load()
     config = {**source["config"], "run_id": run_id, "rejudge_of": args.run_id}
     config["judge_model"] = judge.JUDGE_MODEL
     items = {i["id"]: i for i in load_items(source["config"]["sets"].split(","), None)}
@@ -55,8 +60,8 @@ def main() -> None:
             if item is None:
                 sys.exit(f"{record['id']} is no longer in the eval set (dropped since the run?)")
             if record.get("judge") or record.get("judge_error"):
-                shown = rag.retrieve(conn, item["question"], rag.TOP_K)
-                if [c.advisory_id for c in shown] != record["retrieved"][: rag.TOP_K]:
+                shown = rag.retrieve(conn, item["question"], cfg.top_k, cfg)
+                if [c.advisory_id for c in shown] != record["retrieved"][: cfg.top_k]:
                     sys.exit(f"{record['id']}: retrieval no longer matches the run")
                 prompt = judge.build_prompt(
                     item["question"],

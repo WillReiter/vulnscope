@@ -2,6 +2,7 @@
 # Unattended baseline run: the judge set, then the calibration sheet, then the auto set.
 #
 #   make overnight   (runs: nohup evals/overnight.sh > results/overnight-<stamp>.log 2>&1 &)
+#   make overnight CONFIG=configs/hybrid.yaml   for a Phase 3 variant (default: the baseline)
 #
 # Survives the terminal or Claude session closing (nohup), keeps the Mac awake (caffeinate), starts
 # Ollama if it isn't running, and resumes the run after a crash, up to MAX_ATTEMPTS times per stage.
@@ -12,7 +13,10 @@ export PATH="/usr/bin:/opt/homebrew/bin:$PATH"  # the git and brew in /usr/local
 
 OLLAMA=/opt/homebrew/opt/ollama/bin/ollama
 MAX_ATTEMPTS=5
-RUN_ID="$(date -u +%F)-$(git rev-parse --short HEAD)"
+CONFIG="${CONFIG:-configs/baseline.yaml}"
+NAME="$(basename "$CONFIG" .yaml)"
+RUN_ID="$(date -u +%F)-$(git rev-parse --short HEAD)"  # the same ID evals/run.py would choose
+[ "$NAME" != baseline ] && RUN_ID="$RUN_ID-$NAME"
 
 log() { echo "[$(date '+%F %T')] $*"; }
 
@@ -30,7 +34,7 @@ stage() {  # stage <name> <run.py args...>; resumes the same run ID after a cras
   for attempt in $(seq "$MAX_ATTEMPTS"); do
     ensure_ollama
     log "$name: attempt $attempt"
-    if uv run python -m evals.run --resume "$RUN_ID" "$@"; then
+    if uv run python -m evals.run --config "$CONFIG" --resume "$RUN_ID" "$@"; then
       log "$name: done"
       return 0
     fi
@@ -49,7 +53,9 @@ fi
 # -i: no idle sleep, -s: no system sleep while on AC power. Closing the lid can still sleep a laptop.
 caffeinate -is -w $$ &
 
+# Only the baseline gets a calibration sheet; experiments reuse the calibrated judge.
 stage "judge set" --sets judge \
+  && [ "$NAME" = baseline ] \
   && uv run python -m evals.calibrate sample "$RUN_ID" \
   && log "calibration sheet: evals/calibration/$RUN_ID.jsonl"
 

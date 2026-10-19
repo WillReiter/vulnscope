@@ -12,16 +12,17 @@ uv run python -m ingest                       # load advisories (idempotent; dat
 uv run python -m ingest.embed                 # embed chunks (incremental, ~1 h from scratch)
 uv run uvicorn api.main:app --port 8000       # POST /ask, GET /health
 make smoke                                    # smoke questions against the running API
-make eval                                     # full eval suite (SETS=, LIMIT=, RESUME=; ~16 h)
+make eval                                     # full eval suite (CONFIG=, SETS=, LIMIT=, RESUME=; ~16 h)
 make overnight                                # the same, detached with crash recovery
 make review                                   # hand-review the judge set in the browser
 make grade RUN=<run-id> && make calibrate RUN=<run-id>   # hand-grade, then judge agreement
 make check                                    # ruff + pytest
 ```
 
-`LLM_PROVIDER=ollama` is the default and costs nothing; `LLM_PROVIDER=anthropic` uses Claude (see
-`.env.example`). The project is meant to run for $0, so don't switch eval runs to a paid provider
-without asking.
+Pipeline variants are YAML files in `configs/` (`baseline.yaml` is Phase 1). Eval runs read only
+the config; the API also takes `LLM_PROVIDER`/`OLLAMA_MODEL` overrides. The default local model
+costs nothing; `llm_provider: anthropic` uses Claude (see `.env.example`). The project is meant
+to run for $0, so don't run evals on a paid provider without asking.
 
 ## Conventions
 

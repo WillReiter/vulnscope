@@ -31,6 +31,7 @@ from pathlib import Path
 
 import psycopg
 
+from api import config as pipeline
 from api import rag
 from evals import judge
 from evals.judge import RUBRIC
@@ -80,13 +81,17 @@ def sample(run_id: str) -> None:
         i["id"]: i
         for i in map(json.loads, (ROOT / "evals/data/judge.jsonl").read_text().splitlines())
     }
+    # The run's own pipeline, so retrieval recovers what its model was shown. Runs from before
+    # configs existed used the baseline.
+    saved = ROOT / "results" / f"{run_id}.config.json"
+    cfg = pipeline.Config(**json.loads(saved.read_text())) if saved.exists() else pipeline.load()
     rows = []
     with psycopg.connect(os.environ.get("DATABASE_URL", DEFAULT_DSN)) as conn:
         for item_id in pick(records, random.Random(SEED)):
             r, item = records[item_id], items[item_id]
             # Retrieval is deterministic, so this recovers the exact chunks the model was shown.
-            shown = rag.retrieve(conn, item["question"], rag.TOP_K)
-            if [c.advisory_id for c in shown] != r["retrieved"][: rag.TOP_K]:
+            shown = rag.retrieve(conn, item["question"], cfg.top_k, cfg)
+            if [c.advisory_id for c in shown] != r["retrieved"][: cfg.top_k]:
                 sys.exit(f"{item_id}: retrieval no longer matches the run; was the index changed?")
             reference = conn.execute(
                 "SELECT id, coalesce(summary, ''), coalesce(details, '') FROM advisories"
