@@ -196,3 +196,32 @@ Retrieval latency: p50 15 → 31 ms, p95 26 → 64 ms. That's negligible next to
 - **The keep rule's hallucination clause was missed by a little and overridden on purpose.** Hallucination went from 0.003 to 0.004, all from `recent` (0 → 3 of 99). Two flags are mis-copied 5-digit CVE numbers with the right facts; one is a real invented fixed version. The baseline's 0 came from declining 93% of those questions, so holding hybrid to "no rise" would reward declining. In later experiments, hallucination is compared per answered item as well as per item.
 - **`configs/hybrid.yaml` becomes the reference for later experiments**, which are measured against this run rather than the Phase 1 baseline. `configs/baseline.yaml` stays as the naive baseline.
 - **Next, from the failure review:** the CWE isn't in the chunk text, which caps `cwe` exact (0.17) whatever retrieval does. That makes experiment 2 (chunking) the next one, starting with putting CWEs and affected ranges into the chunk text.
+
+## 2026-10-20 · Experiment 2 hypothesis: chunk content and chunk size
+
+Written before building or measuring anything. The outline's experiment 2 compares one chunk per advisory with fixed-size chunks, with package and ecosystem as filterable metadata. Experiment 1's failure review found a more basic problem first: the chunk text leaves out the structured fields the questions ask about. The chunk has the ID, aliases, package names, summary and details, but no CWE (only 23 of 500 `cwe` source chunks mention theirs in the text) and no affected version ranges (the model has to dig them out of free-text details, and says "affected" on 287 of 500 `version-out` items). So the experiment runs in two steps, each a single change measured against the hybrid run (`2026-10-19-8353f9e-hybrid`):
+
+**2a · Enriched per-advisory chunks** (`chunking: per-advisory-enriched`)
+
+- **Change:** keep one chunk per advisory, and add a structured header between the packages and the summary: `CWEs: CWE-22, CWE-23`, `Severity: high (CVSS 7.5)` and one line per affected range, e.g. `Affected: PyPI/piccolo >= 0, < 1.1.1`. All of it comes from tables that already exist (`cwe_map`, `advisories`, `affected`). The header is about 1.8 ranges plus a few short lines per advisory, so about 30–80 tokens.
+- **Expected effect:**
+  - `cwe` exact 0.17 → over 0.80, and F1 0.19 → over 0.85. The answer is now in the text. It doesn't reach 1.0 because 103 of the 500 items have more than one CWE and need every one listed.
+  - `version-in` exact 0.75 → about 0.85, and `version-out` 0.28 → about 0.45. The model reads the range instead of inferring it, but its lean toward "yes" stays (experiment 5's job).
+  - `package-below` F1 0.44 → about 0.50: with ranges visible, the model can tell which retrieved advisories are below the asked version. Recall barely moves.
+  - Judge correctness on `explain` and `recent` stays about the same (4.78 and 4.36), maybe a little higher where the answer now gives the exact fixed version.
+  - Recall on the ID slices stays at 1.00 (the fast path doesn't use embeddings).
+  - Hallucination stays at or below 0.004 overall. It's compared per answered item as well, as the experiment 1 decision requires.
+- **Cost:** re-embedding all 43,091 chunks (about 1 h) and rebuilding the full-text table. Latency rises a few percent from the longer prompt.
+- **Build note:** the `chunks` table allows one chunk set per advisory, so each chunking option gets its own rows (a `chunking` column in the unique key, or its own table), and the existing chunks stay in place so `baseline` and `hybrid` still run unchanged.
+- **Keep if** `cwe` exact and `version-out` exact both improve, judge correctness doesn't fall, and hallucination per answered item doesn't rise.
+
+**2b · Fixed-size chunks with package filters** (`chunking: fixed-size`), built on the winner of 2a
+
+- **Change:** split long details into windows of about 1,500 characters with 200 characters of overlap. Each window repeats the advisory's header (ID, aliases, packages, CWEs, ranges), so every chunk can be cited and answered from. Store ecosystem and package as columns on each chunk. When a question names a package that exists in `affected`, retrieval is limited to that package's chunks. Retrieval returns the top `top_k` distinct advisories, not windows, so one long advisory can't fill all 5 slots.
+- **Expected effect:**
+  - `package-below` recall@5 0.45 → over 0.70 and recall@20 0.72 → over 0.90, from the package filter. This is the change's main bet.
+  - Median answer latency 21.5 s → about 12 s, and `cwe` latency 66 s → about 25 s, because a prompt is now at most 5 windows. 5% of chunks are over 6,000 characters, and those dominate prompt length today.
+  - `explain` and `recent` judge correctness may drop slightly (4.78 → about 4.6), since a window can miss the part of the details a question needs.
+  - Little change on the ID slices.
+- **Keep if** `package-below` recall@5 improves, judge correctness falls by no more than 0.2, and hallucination per answered item doesn't rise. If correctness falls more than that but latency halves, the result is recorded and left for the frozen config's trade-off.
+- **Order of measurement:** for each step, run `make retrieval` first (minutes), then the full suite to decide keep or revert.
