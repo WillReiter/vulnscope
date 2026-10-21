@@ -8,6 +8,76 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 2b: fixed-size windows and a package filter · `2026-10-21-2de6645-fixed-size`
+
+**Change:** `configs/fixed-size.yaml`, two changes measured together as the hypothesis specified
+(see DECISIONS, "Experiment 2b build"):
+- details are split into windows of about 1,500 characters, each repeating the 2a header and summary
+- search is limited to the package when a question names "<ecosystem> package <name>"
+
+Everything else as `enriched`. Generated and judged on the PC from 2026-10-21 09:14 to 11:11
+CDT in one attempt, 0 errors, at $0. The code is commit `31ff738`, not `2de6645`: the run
+started before the build was committed (DECISIONS has the note). It's compared against
+`2026-10-21-75152b7-enriched`, the PC reference since 2a.
+
+| slice | R@5 | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
+|---|---|---|---|---|---|---|---|---|
+| cwe | 1.00 → 1.00 | 0.92 → 0.94 | 0.97 → 0.98 | 0.000 → 0.000 | – | – | – | – |
+| version-in | 1.00 → 1.00 | 0.77 → **0.80** | – | 0.004 → 0.002 | – | – | – | – |
+| version-out | 1.00 → 1.00 | 0.44 → **0.53** | – | 0.006 → 0.004 | – | – | – | – |
+| package-below | 0.59 → **0.90** | 0.16 → **0.25** | 0.54 → **0.68** | 0.006 → 0.002 | – | – | – | – |
+| explain | 1.00 → 1.00 | – | – | 0.01 → 0.01 | 0.00 → 0.00 | 4.90 → **5.00** | 4.87 → 5.00 | 4.86 → 4.92 |
+| recent | 1.00 → 1.00 | – | – | 0.01 → 0.00 | 0.00 → 0.00 | 4.90 → 4.88 | 4.98 → 4.94 | 4.90 → 5.00 |
+| unanswerable | – | – | – | 0.00 → 0.02 | 0.88 → 0.90 | 4.84 → 4.84 | 4.84 → 4.84 | 4.76 → 4.84 |
+| **all** | 0.91 → **0.98** | 0.57 → **0.63** | 0.75 → **0.83** | 0.004 → 0.003 | 0.18 → 0.18 | 4.89 → 4.92 | 4.91 → 4.94 | 4.86 → 4.94 |
+
+Hallucination per answered item: 10 of 2,205 → 6 of 2,204.
+
+**Latency and cost:** answer p50 2.7 → 1.7 s, p95 8.1 → 3.8 s; mean prompt 4,770 → 1,883 tokens
+(2.5 times smaller on every slice); output 81 → 77 tokens. The whole run took 1 h 57 min,
+against 3 h 05 min for 2a. Retrieval p50 is 27 ms. Cost delta $0.
+
+**Against the hypothesis:**
+
+- `package-below` recall@5 reached 0.90 and recall@20 0.998, against the predicted over 0.70 and
+  over 0.90. The preview's ablation puts almost all of it on the package filter. The fix-boundary
+  and 2–12-group caveats (DECISIONS) apply, so recall@20 is close to 1 by construction.
+- Latency fell, as predicted, though the predicted figures were for the Mac.
+- The predicted small drop on `explain` and `recent` (to about 4.6) didn't happen: 5.00 and 4.88.
+  6 `recent` items lost 1–4 points, all for omissions. Examples: the answer leaves out the
+  `docling-slim` range (judge-174, -184), gives one of three fixed versions (judge-128), or says
+  no fix is listed (judge-158). These are the window risk the hypothesis named, but small.
+- The exact slices whose recall was already 1.00 also improved (`version-out` 0.44 → 0.53,
+  unparsed verdicts 99 → 65). With the right advisory already shown, this comes from the prompt:
+  2.5 times shorter, and holding only the asked package's advisories. This run can't split the
+  windows' share from the filter's.
+
+**Failure review:**
+
+- **`package-below` is now a generation problem, with two causes:**
+  - **The answer can't fit in 5 advisories.** 77 of 500 items expect more than 5 advisory
+    groups, and `top_k` is 5. None of them can be answered exactly, and their mean recall is
+    0.30.
+  - **The model lists too few advisories.** Of the 423 items that fit in 5, 125 are exact (0.30).
+    The model rarely lists a wrong advisory: 363 of all 375 misses have precision 1.0. The miss
+    is an omission. It tends to list the advisories whose fix boundary equals the asked version,
+    leaving out earlier-fixed ones that also affect versions below it. For example, for jszip
+    below 2.7.0 it lists GHSA-jg8v (fixed at 2.7.0) and drops GHSA-36fh.
+- **The four fake-CVE questions about `requests` all still decline correctly** (judge 5), even
+  though the filter now shows the model five real `requests` advisories.
+- **Hallucination flags, read by hand:**
+  - Real (3), the same count as 2a:
+    - judge-096: "CVE-2026-2026-24907", the year doubled.
+    - judge-208: a correct decline that miscopies the CVE number (46669 for 46696). It's flagged
+      as an unanswerable hallucination, the 0.02.
+    - auto-1780: the `GHSA-xxxx-xxxx-xxxx` placeholder again.
+  - Versions read off a stated bound (3): auto-0524, -1085 and -1418. auto-1085 also reasons
+    wrongly: from "< 2.4.3" it concludes that 2.4.2 is not affected.
+
+**Verdict: keep** (see DECISIONS, "Experiment 2b result"). Recall@5 on `package-below` improves,
+judge correctness rises rather than falling, and hallucination per answered item falls. All
+three of the rule's clauses hold without an override.
+
 ## Experiment 2a: enriched per-advisory chunks · `2026-10-21-75152b7-enriched`
 
 **Change:** `configs/enriched.yaml`, hybrid retrieval over chunks with a structured header

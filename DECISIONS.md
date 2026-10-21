@@ -283,3 +283,13 @@ Built as the hypothesis describes, with these choices and departures:
 
   All slices: R@5 0.907 → 0.978. Retrieval p50 is 27 ms. The filter accounts for almost all of the gain; windows help alone but add nothing to recall once the filter is on. So in the full run they have to earn their place through prompt size, latency or answer quality. If they don't, the follow-up is the filter over enriched chunks without windows.
 - **Run ID note:** the full run `2026-10-21-2de6645-fixed-size` started at 09:14 CDT from this code before it was committed. `evals/overnight.sh` names runs from HEAD without a dirty mark (it logs a warning instead), so the run was produced by the commit that adds this entry, not by `2de6645`.
+
+## 2026-10-21 · Experiment 2b result: keep fixed-size windows and the package filter
+
+- **Kept.** Against the enriched run (`2026-10-21-75152b7-enriched`), the full run (`2026-10-21-2de6645-fixed-size`, code at `31ff738`) raised `package-below` recall@5 from 0.59 to 0.90 and F1 from 0.54 to 0.68, `version-out` exact from 0.44 to 0.53 and judge correctness from 4.89 to 4.92. Hallucination per answered item fell from 10 to 6 of about 2,200. Prompts are 2.5 times smaller, and answer p50 fell from 2.7 to 1.7 s. All three keep clauses hold with no override. Numbers and the failure review are in `results/README.md`.
+- **`configs/fixed-size.yaml` is the reference for later experiments,** on the PC.
+- **What this run can't tell apart:** retrieval credits the filter with the recall gain, but the gains on slices already at recall 1.00 could come from either change, since prompts are both shorter and limited to one package. A full run of the filter over enriched chunks without windows (about 2 h on the PC, $0) would split them. It would matter only if windows were costly later, for example on index size or `recent` omissions.
+- **Open problems, from the failure review, for later experiments:**
+  - **`package-below` is capped by `top_k`.** 77 of 500 items expect more than 5 advisory groups and can't be answered exactly when the model sees 5. A list question needs either a larger `top_k` or an answer built from the `affected` table, which is experiment 5's territory.
+  - **The model drops advisories from lists.** Where all fit in 5, precision is 1.0 on 363 of 375 misses, so the errors are omissions. The model tends to list only the advisories whose fix boundary equals the asked version.
+  - **The `GHSA-xxxx-xxxx-xxxx` placeholder** appears in answers in both 2a and 2b. The system prompt's citation example is the likely source; it's for experiment 5's answer checks.
