@@ -248,3 +248,15 @@ Retrieval p50 is about 35 ms, as before. The build took about an hour of embeddi
 - **`package-below` recall moved much more than predicted** (I expected it to barely change). An ablation on its 500 items shows the gain comes from dense search: dense alone goes 0.377 → 0.514 with the header, full-text alone 0.307 → 0.319, fused 0.449 → 0.590. The `Affected: PyPI/piccolo < 1.1.1` lines read much like the question ("Which advisories affect PyPI package piccolo below version 1.1.1?"), so the chunk's embedding moves toward questions about its package.
 - **Caveat:** the generator picks each `package-below` version from a real fix boundary in that package (`evals/generate.py`), so at least one expected advisory has that exact version in its header. Real users also ask about versions they have, not fix boundaries, so part of this gain may be specific to how the questions were built. The full run's F1 on this slice, and a few hand-written questions with arbitrary versions, would tell how much.
 - The ID slices stay at 1.00, as expected: the exact-ID path doesn't use embeddings.
+
+## 2026-10-21 · Experiment 2a result: keep enriched chunks
+
+- **Kept.** Against the PC hybrid reference (`2026-10-21-e22fa83-hybrid`), the full run (`2026-10-21-75152b7-enriched`) raised `cwe` exact from 0.16 to 0.92, `version-out` exact from 0.27 to 0.44, `package-below` F1 from 0.44 to 0.54, and judge correctness from 4.72 to 4.89. Answer p50 fell from 3.3 to 2.7 s. Numbers and the failure review are in `results/README.md`.
+- **The hallucination clause is missed by its letter and overridden on purpose, as in experiment 1.** Flags per answered item went from 8 to 10 of about 2,200. Read by hand, both runs have 3 real fabrications. The enriched run's 7 other flags are versions derived from a header bound ("< 2.6.4" → "up to 2.6.3"), which the checker counts as ungrounded because the exact string isn't in the chunk. The reference run's 5 others are checker misses on IDs and versions that are in the text. Reverting would trade a 0.16 → 0.92 gain on `cwe` for 2 flags that aren't invented facts. This is a judgement call on the rule, recorded as one.
+- **`chunking: per-advisory-enriched` becomes the base for 2b**, and the enriched run is the PC reference from now on. The plain `chunks` tables stay so `baseline` and `hybrid` still run.
+- **Logged for experiment 5 (answer checks and scoring), not fixed here:**
+  - `scoring.verdict` misses answers that say "not affected" and then restate the affected range. A first-sentence reading would put `version-out` at 0.62 instead of 0.44.
+  - The hallucination checker should accept versions one step inside a stated bound, and IDs with non-breaking hyphens.
+  - The decline detector misses "is not present in the provided list".
+  - The model treats `< 2.4.4` as a list of versions ("2.4.3 is not listed as affected"), which is the main new `version-in` error.
+- **For 2b:** `judge-239` shows the header making a same-name package in another ecosystem (npm `toml` for PyPI `toml`) look relevant. The package filter should match ecosystem and name together.

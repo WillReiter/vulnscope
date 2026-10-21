@@ -8,6 +8,112 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 2a: enriched per-advisory chunks · `2026-10-21-75152b7-enriched`
+
+**Change:** `configs/enriched.yaml`, hybrid retrieval over chunks with a structured header
+(`CWEs:`, `Severity:`, one `Affected:` line per range; see DECISIONS, "Experiment 2
+hypothesis"). Everything else as `hybrid`. Generated and judged on the PC
+(`http://192.168.1.144:11434`) from 2026-10-21 01:22 to 04:27 CDT in one attempt, 0 errors,
+at $0. It's compared against the PC's own hybrid reference, `2026-10-21-e22fa83-hybrid` (21:40
+to 01:21), not the Mac run; see the next section.
+
+| slice | R@5 | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
+|---|---|---|---|---|---|---|---|---|
+| cwe | 1.00 → 1.00 | 0.16 → **0.92** | 0.19 → **0.97** | 0.000 → 0.000 | – | – | – | – |
+| version-in | 1.00 → 1.00 | 0.74 → 0.77 | – | 0.004 → 0.004 | – | – | – | – |
+| version-out | 1.00 → 1.00 | 0.27 → **0.44** | – | 0.004 → 0.006 | – | – | – | – |
+| package-below | 0.45 → **0.59** | 0.13 → 0.16 | 0.44 → **0.54** | 0.000 → 0.006 | – | – | – | – |
+| explain | 1.00 → 1.00 | – | – | 0.01 → 0.01 | 0.01 → 0.00 | 4.88 → 4.90 | 4.89 → 4.87 | 4.86 → 4.86 |
+| recent | 1.00 → 1.00 | – | – | 0.03 → 0.01 | 0.01 → 0.00 | 4.49 → **4.90** | 4.60 → **4.98** | 4.65 → **4.90** |
+| unanswerable | – | – | – | 0.00 → 0.00 | 0.90 → 0.88 | 4.86 → 4.84 | 4.84 → 4.84 | 4.88 → 4.76 |
+| **all** | 0.88 → **0.91** | 0.33 → **0.57** | 0.31 → **0.75** | 0.004 → 0.004 | 0.19 → 0.18 | 4.72 → **4.89** | 4.76 → 4.91 | 4.78 → 4.86 |
+
+Hallucination per answered item: 8 of 2,202 → 10 of 2,205 (0.36% → 0.45%).
+
+**Latency and cost:** answer p50 3.3 → 2.7 s, p95 8.6 → 8.1 s; output 96 → 81 tokens. The
+header adds about 200–400 prompt tokens per item where the shown advisories are unchanged, but
+mean prompt size fell from 5,646 to 4,770 tokens because `cwe` items now retrieve shorter
+advisories (9,753 → 4,691 tokens) and answer in a line (62 → 39 output tokens). Cost delta $0.
+
+**Against the hypothesis:**
+
+- `cwe` beat the prediction: exact 0.92 and F1 0.97 (predicted over 0.80 and over 0.85).
+- `version-out` exact 0.44 matched the predicted ~0.45. `version-in` reached 0.77, short of the
+  predicted ~0.85.
+- `package-below` F1 0.54 beat the predicted ~0.50, but mostly through recall, which the
+  hypothesis said would barely move. The fix-boundary caveat in the 2a preview applies to both.
+- Judge correctness rose instead of staying flat, almost all of it on `recent` (4.49 → 4.90),
+  where the answer now gives the exact fixed version.
+- Latency fell instead of rising a few percent.
+
+**What the strict scorer understates (diagnostic only, scorer unchanged):** `version-out`
+answers now often say "not affected" and then restate the affected range ("versions >= 4.0.0.21
+and < 4.1.1.26 are affected, but 4.1.1.26 is outside this range"). `scoring.verdict` sees both
+phrases and returns no verdict: 78 → 99 of 500 unparsed. Reading only the first sentence of
+unparsed answers, `version-out` goes 159 → 312 of 500 correct (0.32 → 0.62), and `version-in` 376
+→ 384. So the real `version-out` gain is about twice what the table shows. A scorer change needs
+its own before/after, so it's logged for experiment 5, not applied here.
+
+**Failure review, 10 new failures and 10 new successes (random, seed 7, over the exact slices):**
+
+- **New successes:** 6 of 10 are `cwe` items where the answer now names the header's CWE (it
+  used to guess CWE-78 or borrow one from another advisory). Version items flip because the model
+  reads `< 1.4.10` and answers the bound. One `package-below` item now lists both advisories.
+- **New failures (126 in total):** in 4 of 10 the answer is right and only the verdict parse
+  fails, as above (auto-0954, -1358, -0572, -1238). 3 of 10 are a new `version-in` reasoning
+  error. The model reads `< 2.4.4` and says 2.4.3 "is not listed as affected", treating the
+  bound as a list of versions (auto-0725, -0607, -0613). 2 are `package-below` answers that
+  now list one advisory where they listed two. 1 (auto-1068) is a plain flip from correct "no"
+  to wrong "yes".
+- **One new wrong answer the auto-checks can't see:** `judge-239` (unanswerable, "known
+  vulnerabilities in PyPI package toml"). The answer used to decline; it now lists npm `toml` and
+  `js-toml` advisories as affecting PyPI `toml`. The `Affected: npm/toml` lines make a
+  package-name match across ecosystems look more relevant. The judge gave correctness 1. This
+  supports making 2b's package filter check the ecosystem too, not only the name. The other
+  unanswerable changes are the decline detector missing phrasings such as "is not present in the
+  provided list"; all were graded 5 either way.
+
+**Hallucination flags, read by hand:** the automated rate rose from 8 to 10 per answered item, but
+by item the reviewed count of real fabrications is 3 → 3.
+
+- Reference run (8 flags): 3 real: judge-179 and judge-198 (5-digit CVE numbers copied short, as
+  on the Mac), and judge-191 (invented fix version 0.22.27). The other 5 are checker false
+  positives: private IP ranges read as versions (judge-055), and IDs or versions that are in the
+  chunk prose in forms the checker doesn't match ("CVE‑2025‑54420" with non-breaking hyphens,
+  "v.0.8.0", a CVE mentioned only in another advisory's details).
+- Enriched run (10 flags): 3 real: judge-198 (same CVE slip), judge-018 (gives vyper "0.2.0 to
+  0.4.0" where the header says `< 0.3.8`) and auto-1864 (cites a placeholder
+  `GHSA-xxxx-xxxx-xxxx`). The other 7 are versions worked out from a header bound: `< 2.6.4`
+  becomes "up to 2.6.3", `< 2.3.3` becomes "2.3.0, 2.3.1 and 2.3.2", `>= 36.0.0rc1` becomes
+  "36.0.0". These are derived, not invented, though the reasoning around them is sometimes wrong
+  (auto-1925 calls saleor 3.1.47 "below 2.9.1"). The header fixed judge-179 and judge-191.
+
+**Verdict: keep** (see DECISIONS, "Experiment 2a result"). `cwe` and `version-out` exact both
+improve, and judge correctness rises. The automated hallucination rate per answered item rises
+by 2 items, which misses the rule's letter; the reviewed count of real fabrications is flat.
+
+## Generating on the PC: hybrid reference · `2026-10-21-e22fa83-hybrid`
+
+The same config as `2026-10-19-8353f9e-hybrid`, generated and judged on the PC instead of the
+Mac (2026-10-20 21:40 to 2026-10-21 01:21 CDT, one attempt, 0 errors). Retrieval is identical on
+all 2,249 items, so every difference comes from generation.
+
+| | Mac | PC |
+|---|---|---|
+| exact (all) | 0.329 | 0.325 |
+| cwe / version-in / version-out exact | 0.17 / 0.75 / 0.28 | 0.16 / 0.74 / 0.27 |
+| package-below F1 | 0.441 | 0.441 |
+| judge correctness (all / recent) | 4.64 / 4.36 | 4.72 / 4.49 |
+| hallucination per answered item | 8 / 2,204 | 8 / 2,202 |
+| answer p50 / p95 | 21.5 s / 74.4 s | **3.3 s / 8.6 s** |
+| wall clock | 24.6 h | 3.7 h |
+
+1,073 of 2,249 answers are word-for-word identical, and exact-scored items agree on 939 of 1,000.
+Aggregates match within about 0.01, except judge correctness on `recent` (+0.13), which is within
+what one sample of 99 items can move. As DECISIONS ("Generating on a second machine") says,
+runs are compared only with runs from the same machine; this run is the reference for
+experiments measured on the PC.
+
 ## Experiment 1: hybrid retrieval · `2026-10-19-8353f9e-hybrid`
 
 **Change:** `configs/hybrid.yaml`, an exact-ID fast path, then reciprocal rank fusion of dense and
