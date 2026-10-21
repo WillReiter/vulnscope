@@ -232,3 +232,19 @@ Written before building or measuring anything. The outline's experiment 2 compar
 - **Runs record which machine generated them** (`ollama_url` in the run config), and **runs from different machines aren't compared directly.** Floating-point order differs between Metal and ROCm, and 2 of those 5 answers came out different at temperature 0. So the PC gets its own hybrid reference run before experiment 2a is measured there.
 - **Answers now use the judge's context size (24,576 instead of 16,384)**, and every request asks Ollama to keep the model loaded for 30 minutes. Ollama reloads the model (about 14 s) whenever `num_ctx` changes between requests, and on judge items the harness alternates between answering and judging, so the two sizes cost two reloads per item, about 2 hours per run. Prompts all fit in 16k, so the larger window doesn't change what the model sees; it can still shift outputs slightly, which is one more reason the PC runs get their own reference.
 - The overnight script only tries to start Ollama when the URL is local; a remote server that stops responding is logged and retried.
+
+## 2026-10-20 · Experiment 2a build and retrieval preview: enriched chunks
+
+Retrieval only (`make retrieval CONFIG=configs/enriched.yaml`, 2,249 items, no LLM), against the hybrid preview at `12efae5`. The full suite, on the PC, decides keep or revert.
+
+| slice | R@5 hybrid → enriched | R@20 hybrid → enriched | MRR hybrid → enriched |
+|---|---|---|---|
+| ID slices (cwe, version-in, version-out, explain, recent) | 1.000 → 1.000 | 1.000 → 1.000 | 1.000 → 1.000 |
+| package-below | 0.449 → **0.590** | 0.722 → **0.805** | 0.573 → **0.729** |
+| all | 0.875 → **0.907** | 0.937 → 0.956 | 0.903 → 0.938 |
+
+Retrieval p50 is about 35 ms, as before. The build took about an hour of embedding (12 chunks/s) and a minute of full-text indexing.
+
+- **`package-below` recall moved much more than predicted** (I expected it to barely change). An ablation on its 500 items shows the gain comes from dense search: dense alone goes 0.377 → 0.514 with the header, full-text alone 0.307 → 0.319, fused 0.449 → 0.590. The `Affected: PyPI/piccolo < 1.1.1` lines read much like the question ("Which advisories affect PyPI package piccolo below version 1.1.1?"), so the chunk's embedding moves toward questions about its package.
+- **Caveat:** the generator picks each `package-below` version from a real fix boundary in that package (`evals/generate.py`), so at least one expected advisory has that exact version in its header. Real users also ask about versions they have, not fix boundaries, so part of this gain may be specific to how the questions were built. The full run's F1 on this slice, and a few hand-written questions with arbitrary versions, would tell how much.
+- The ID slices stay at 1.00, as expected: the exact-ID path doesn't use embeddings.
