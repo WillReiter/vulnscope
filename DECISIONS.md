@@ -260,3 +260,26 @@ Retrieval p50 is about 35 ms, as before. The build took about an hour of embeddi
   - The decline detector misses "is not present in the provided list".
   - The model treats `< 2.4.4` as a list of versions ("2.4.3 is not listed as affected"), which is the main new `version-in` error.
 - **For 2b:** `judge-239` shows the header making a same-name package in another ecosystem (npm `toml` for PyPI `toml`) look relevant. The package filter should match ecosystem and name together.
+
+## 2026-10-21 · Experiment 2b build: fixed-size windows and a package filter
+
+Built as the hypothesis describes, with these choices and departures:
+
+- **The package filter is its own retrieval mode, `hybrid-package`, not part of the chunking option.** The hypothesis bundled it into `chunking: fixed-size`. Keeping the two apart lets the retrieval preview measure each on its own: windows alone, the filter alone (on the 2a enriched chunks) and both. `configs/fixed-size.yaml` uses both, as the hypothesis specified, and the full run measures that.
+- **The filter reads "<ecosystem> package <name>"** (`api/rag.py`, `PACKAGE_PATTERN`) and applies only when that ecosystem and name together have advisories in `affected` or `affected_versions`, compared without case. "Which npm packages are affected…" and bare package names don't trigger it, and npm `toml` no longer stands in for PyPI `toml` (`judge-239` in 2a). It applies to all `version-in`, `version-out` and `package-below` items, and to 4 unanswerable items (fake CVEs asked about the real PyPI `requests`, to watch in the full run).
+- **The filter joins on the existing `affected` tables instead of adding package columns to each chunk.** It's the same information without a copy to keep in sync; two indexes on `(ecosystem, lower(package))` make it a lookup. Within the package, dense search is exact rather than the approximate HNSW index, since the index would filter its approximate top rows rather than rank the package's chunks.
+- **Windows:** at most 1,500 characters of details with 200 characters of overlap, cut at a paragraph, line, sentence or word break in the window's second half, and labelled "Details (part i of n)". Each window repeats the ID, aliases, packages, the 2a header **and the summary** (the hypothesis listed the header only; the summary is one line and makes every window answerable on its own). 43,091 advisories become about 71,700 chunks.
+- **Each advisory appears once in the results, with its best window**: the nearest one for named IDs, and dense search's best one when fusing (full-text's best if dense didn't find it). Searches over windows fetch 4 times as many rows so that windows of one advisory don't crowd out others.
+- **Finding: pgvector's HNSW search returns at most `hnsw.ef_search` rows, 40 by default, whatever the LIMIT.** So hybrid retrieval has always fused 40 dense candidates, not `FUSION_DEPTH` (50). The plain and enriched configs keep 40 so their results stay reproducible; retrieval now sets it explicitly on every dense query. Windowed search raises it to the rows it fetches. Rerunning retrieval for the hybrid and enriched runs' configs after the change returned exactly what both runs recorded on all 2,249 items.
+- **Caveat for the preview:** `package-below` questions are generated only for packages with 2–12 advisory groups (`evals/generate.py`, `PACKAGE_GROUPS`), so once search is limited to the package, recall@20 is close to 1 by construction. Recall@5 and the answer F1 are the informative numbers; packages with hundreds of advisories aren't tested.
+- **Retrieval preview** (`results/2026-10-21-2de6645-dirty-fixed-size.retrieval.md`, plus an ablation over the same 2,249 items). Every other slice is 1.00 in all four variants.
+
+  | `package-below` | R@5 | R@20 | MRR |
+  |---|---|---|---|
+  | enriched, `hybrid` (2a reference) | 0.590 | 0.805 | 0.729 |
+  | fixed-size windows only | 0.677 | 0.871 | 0.825 |
+  | package filter only (enriched chunks) | 0.903 | 0.998 | 0.988 |
+  | both (`configs/fixed-size.yaml`) | 0.904 | 0.998 | 0.986 |
+
+  All slices: R@5 0.907 → 0.978. Retrieval p50 is 27 ms. The filter accounts for almost all of the gain; windows help alone but add nothing to recall once the filter is on. So in the full run they have to earn their place through prompt size, latency or answer quality. If they don't, the follow-up is the filter over enriched chunks without windows.
+- **Run ID note:** the full run `2026-10-21-2de6645-fixed-size` started at 09:14 CDT from this code before it was committed. `evals/overnight.sh` names runs from HEAD without a dirty mark (it logs a warning instead), so the run was produced by the commit that adds this entry, not by `2de6645`.

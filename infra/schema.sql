@@ -123,3 +123,32 @@ CREATE TABLE IF NOT EXISTS chunk_search_enriched (
 );
 CREATE INDEX IF NOT EXISTS chunk_search_enriched_tsv_idx
     ON chunk_search_enriched USING gin (tsv);
+
+-- Fixed-size chunks (Phase 3, experiment 2b): the enriched header and summary repeated over
+-- overlapping windows of the details, chunk_index 0..n-1 per advisory. Built by
+-- `python -m ingest.embed --chunking fixed-size` and `python -m ingest.fts --chunking fixed-size`.
+CREATE TABLE IF NOT EXISTS chunks_fixed (
+    id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    advisory_id         text        NOT NULL REFERENCES advisories (id) ON DELETE CASCADE,
+    chunk_index         int         NOT NULL DEFAULT 0,
+    content             text        NOT NULL,
+    embedding_model     text        NOT NULL,
+    embedding           vector(384) NOT NULL,
+    advisory_modified   timestamptz NOT NULL,
+    UNIQUE (advisory_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS chunks_fixed_embedding_idx
+    ON chunks_fixed USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE IF NOT EXISTS chunk_search_fixed (
+    chunk_id    bigint   PRIMARY KEY REFERENCES chunks_fixed (id) ON DELETE CASCADE,
+    content_md5 text     NOT NULL,
+    tsv         tsvector NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunk_search_fixed_tsv_idx ON chunk_search_fixed USING gin (tsv);
+
+-- Package filter (experiment 2b): affected rows by case-insensitive package name.
+CREATE INDEX IF NOT EXISTS affected_package_lower_idx ON affected (ecosystem, lower(package));
+CREATE INDEX IF NOT EXISTS affected_versions_package_lower_idx
+    ON affected_versions (ecosystem, lower(package));

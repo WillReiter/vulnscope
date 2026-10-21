@@ -99,21 +99,62 @@ def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> li
         return retrieve_dense(conn, question, k, chunks)
     if cfg.retrieval == "hybrid":
         return retrieve_hybrid(conn, question, k, chunks, search)
+    if cfg.retrieval == "hybrid-package":
+        only = package_advisories(conn, question)
+        return retrieve_hybrid(conn, question, k, chunks, search, only)
     raise ValueError(f"no retriever for {cfg.retrieval}")
 
 
+# Chunk tables with several chunks (windows) per advisory. Retrieval over them returns each
+# advisory once, with its best window, so searches fetch WINDOW_FETCH times as many rows.
+WINDOWED = {"chunks_fixed"}
+WINDOW_FETCH = 4
+# pgvector's HNSW search returns at most ef_search rows (default 40), whatever the LIMIT. Set on
+# every query so one search's depth can't leak into the next.
+HNSW_EF_SEARCH = 40
+
+
+def best_per_advisory(rows, k: int) -> list:
+    """The first row for each advisory, in order, up to k advisories."""
+    seen: set[str] = set()
+    out = []
+    for row in rows:
+        if row[0] not in seen and len(out) < k:
+            seen.add(row[0])
+            out.append(row)
+    return out
+
+
 def retrieve_dense(
-    conn: psycopg.Connection, question: str, k: int, chunks: str = "chunks"
+    conn: psycopg.Connection,
+    question: str,
+    k: int,
+    chunks: str = "chunks",
+    only: list[str] | None = None,
 ) -> list[Source]:
+    """The k nearest advisories by their best chunk. With `only`, an exact search over those
+    advisories' chunks instead of the approximate index."""
     register_vector(conn)
+    fetch = k * WINDOW_FETCH if chunks in WINDOWED else k
+    params = {"q": embed_query(question), "model": MODEL_NAME, "k": fetch, "only": only}
+    if only is None:
+        ef = max(HNSW_EF_SEARCH, fetch) if chunks in WINDOWED else HNSW_EF_SEARCH
+        conn.execute("SELECT set_config('hnsw.ef_search', %s, false)", [str(ef)])
+        source = sql.Identifier(chunks)
+    else:
+        # OFFSET 0 keeps the planner from flattening the subquery into an index scan, which
+        # would filter the approximate top rows instead of ranking the package's chunks.
+        source = sql.SQL("(SELECT * FROM {} WHERE advisory_id = ANY(%(only)s) OFFSET 0) c").format(
+            sql.Identifier(chunks)
+        )
     rows = conn.execute(
         sql.SQL(
             "SELECT advisory_id, 1 - (embedding <=> %(q)s) AS score, content FROM {}"
             " WHERE embedding_model = %(model)s ORDER BY embedding <=> %(q)s LIMIT %(k)s"
-        ).format(sql.Identifier(chunks)),
-        {"q": embed_query(question), "model": MODEL_NAME, "k": k},
+        ).format(source),
+        params,
     ).fetchall()
-    return [Source(r[0], float(r[1]), r[2]) for r in rows]
+    return [Source(r[0], float(r[1]), r[2]) for r in best_per_advisory(rows, k)]
 
 
 # Hybrid retrieval (Phase 3, experiment 1): exact IDs first, then dense and full-text search
@@ -132,12 +173,14 @@ GROUP_CHUNKS_SQL = """
 SELECT c.advisory_id, c.content
 FROM {chunks} c JOIN advisories a ON a.id = c.advisory_id
 WHERE a.id = ANY(%(ids)s) OR a.aliases && %(ids)s
+ORDER BY c.embedding <=> %(q)s, c.chunk_index
 """
 
 FULLTEXT_SQL = """
 SELECT c.advisory_id, c.content
 FROM {search} s JOIN {chunks} c ON c.id = s.chunk_id
 WHERE s.tsv @@ to_tsquery('simple', %(q)s)
+  AND (%(only)s::text[] IS NULL OR c.advisory_id = ANY(%(only)s))
 ORDER BY ts_rank_cd(s.tsv, to_tsquery('simple', %(q)s)) DESC, c.advisory_id
 LIMIT %(k)s
 """
@@ -178,16 +221,49 @@ def fulltext_query(
     return " | ".join("'" + w.replace("'", "''") + "'" for w in keep)
 
 
+# Package filter (Phase 3, experiment 2b): "<ecosystem> package <name>", as in "Is PyPI package
+# requests 2.31.0 affected ...?" or "the npm package `lodash`". Only a package in `affected` (or
+# `affected_versions`) counts; anything else leaves search unfiltered.
+PACKAGE_PATTERN = re.compile(r"\b([\w.]+)\s+package\s+`?([@\w][\w.@/-]*?)`?(?=[\s?,;:!]|\.?$)")
+PACKAGE_ADVISORIES_SQL = """
+SELECT advisory_id FROM affected WHERE ecosystem = %(eco)s AND lower(package) = lower(%(pkg)s)
+UNION
+SELECT advisory_id FROM affected_versions
+WHERE ecosystem = %(eco)s AND lower(package) = lower(%(pkg)s)
+ORDER BY 1
+"""
+
+_ecosystems: dict[str, str] = {}
+
+
+def package_advisories(conn: psycopg.Connection, question: str) -> list[str] | None:
+    """The advisories for the package the question names with its ecosystem, or None if it
+    names none that has advisories. Ecosystem and name must match together: npm `toml` is not
+    PyPI `toml`."""
+    if not _ecosystems:
+        for (eco,) in conn.execute("SELECT DISTINCT ecosystem FROM affected"):
+            _ecosystems[eco.lower()] = eco
+    ids: list[str] = []
+    for eco, pkg in PACKAGE_PATTERN.findall(question):
+        if eco.lower() in _ecosystems:
+            params = {"eco": _ecosystems[eco.lower()], "pkg": pkg}
+            ids += [r[0] for r in conn.execute(PACKAGE_ADVISORIES_SQL, params)]
+    return sorted(set(ids)) or None
+
+
 def retrieve_hybrid(
     conn: psycopg.Connection,
     question: str,
     k: int,
     chunks: str = "chunks",
     search: str = "chunk_search",
+    only: list[str] | None = None,
 ) -> list[Source]:
     """Advisories named by ID in the question first (with their duplicate records), then the
     rest by reciprocal rank fusion of dense and full-text rankings. Scores are fusion scores,
-    with named advisories above every fused one."""
+    with named advisories above every fused one. With `only`, the fused rankings are limited to
+    those advisories; named IDs are always included. Each advisory appears once, with its best
+    chunk."""
     tables = {"chunks": sql.Identifier(chunks), "search": sql.Identifier(search)}
     ids = list(dict.fromkeys(ID_PATTERN.findall(question)))
     out: list[Source] = []
@@ -195,22 +271,28 @@ def retrieve_hybrid(
         hits = conn.execute(EXACT_ID_SQL, {"ids": ids}).fetchall()
         group = sorted({i for adv, aliases in hits for i in (adv, *aliases)})
         group_sql = sql.SQL(GROUP_CHUNKS_SQL).format(**tables)
-        rows = conn.execute(group_sql, {"ids": group}).fetchall() if group else []
+        register_vector(conn)
+        params = {"ids": group, "q": embed_query(question)}
+        rows = conn.execute(group_sql, params).fetchall() if group else []
+        rows = best_per_advisory(rows, len(rows))  # each advisory's chunk nearest the question
         # Advisories named in the question first, then their duplicate records.
         rows.sort(key=lambda r: (r[0] not in ids, r[0]))
         out = [Source(adv, 1.0, content) for adv, content in rows][:k]
     taken = {s.advisory_id for s in out}
 
-    dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks)
+    dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks, only)
     query = fulltext_query(conn, question, search)
     fulltext_sql = sql.SQL(FULLTEXT_SQL).format(**tables)
-    text = conn.execute(fulltext_sql, {"q": query, "k": FUSION_DEPTH}).fetchall() if query else []
+    fetch = FUSION_DEPTH * WINDOW_FETCH if chunks in WINDOWED else FUSION_DEPTH
+    params = {"q": query, "k": fetch, "only": only}
+    text = conn.execute(fulltext_sql, params).fetchall() if query else []
+    text = best_per_advisory(text, FUSION_DEPTH)
     fused: dict[str, float] = {}
-    contents = {}
+    contents: dict[str, str] = {}
     for ranking in ([(s.advisory_id, s.content) for s in dense], text):
         for rank, (adv, content) in enumerate(ranking, 1):
             fused[adv] = fused.get(adv, 0.0) + 1 / (RRF_K + rank)
-            contents[adv] = content
+            contents.setdefault(adv, content)  # dense's best chunk if it has one
     for adv in sorted(fused, key=lambda a: (-fused[a], a)):
         if len(out) >= k:
             break

@@ -17,8 +17,8 @@ BASELINE = CONFIGS / "baseline.yaml"
 
 # What each stage can be set to today. Phase 3 experiments add to these as they're built.
 OPTIONS = {
-    "retrieval": ("dense", "hybrid"),
-    "chunking": ("per-advisory", "per-advisory-enriched"),
+    "retrieval": ("dense", "hybrid", "hybrid-package"),
+    "chunking": ("per-advisory", "per-advisory-enriched", "fixed-size"),
     "reranker": ("none",),
     "embedding_model": ("BAAI/bge-small-en-v1.5",),
     "llm_provider": ("ollama", "anthropic"),
@@ -29,6 +29,7 @@ OPTIONS = {
 CHUNK_TABLES = {
     "per-advisory": ("chunks", "chunk_search"),
     "per-advisory-enriched": ("chunks_enriched", "chunk_search_enriched"),
+    "fixed-size": ("chunks_fixed", "chunk_search_fixed"),
 }
 # The model to use when only a provider is named (the API's LLM_PROVIDER override).
 DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
@@ -37,8 +38,12 @@ DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
 @dataclass(frozen=True)
 class Config:
     name: str
-    retrieval: str  # how candidates are found: dense vectors (Phase 3 adds hybrid)
-    chunking: str  # which chunks are searched: one per advisory, plain or with a metadata header
+    # How candidates are found: dense vectors; hybrid (exact IDs, then dense + full-text); or
+    # hybrid-package, which also limits search to a package the question names.
+    retrieval: str
+    # Which chunks are searched: one per advisory, plain or with a metadata header; or fixed-size
+    # windows of the details, each with that header.
+    chunking: str
     reranker: str  # reordering of the retrieve_k candidates before the top_k are kept
     embedding_model: str  # must match the model the chunks were embedded with
     llm_provider: str

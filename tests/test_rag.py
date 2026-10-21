@@ -34,3 +34,27 @@ def test_generate_ollama_reports_missing_server(monkeypatch):
     monkeypatch.setattr(rag, "OLLAMA_URL", "http://127.0.0.1:9")  # nothing listens here
     with pytest.raises(rag.LLMUnavailableError):
         rag.generate_ollama("hi", "qwen3:8b")
+
+
+@pytest.mark.parametrize(
+    ("question", "found"),
+    [
+        ("Is PyPI package requests 2.31.0 affected by CVE-2019-51452?", [("PyPI", "requests")]),
+        (
+            "Which advisories affect npm package @hapi/hoek below version 9.0.3?",
+            [("npm", "@hapi/hoek")],
+        ),
+        ("What known vulnerabilities affect the PyPI package attrs?", [("PyPI", "attrs")]),
+        ("Is the npm package `lodash.merge` safe?", [("npm", "lodash.merge")]),
+        ("Which npm packages are affected by CVE-2020-26668?", []),
+        ("Explain CVE-2021-44228.", []),
+    ],
+)
+def test_package_pattern(question, found):
+    assert rag.PACKAGE_PATTERN.findall(question) == found
+
+
+def test_best_per_advisory_keeps_each_advisorys_first_row():
+    rows = [("A", 1), ("B", 2), ("A", 3), ("C", 4), ("B", 5)]
+    assert rag.best_per_advisory(rows, 10) == [("A", 1), ("B", 2), ("C", 4)]
+    assert rag.best_per_advisory(rows, 2) == [("A", 1), ("B", 2)]

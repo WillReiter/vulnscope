@@ -1,10 +1,13 @@
-"""Build one retrieval chunk per advisory and embed it into `chunks`.
+"""Build retrieval chunks for each advisory and embed them into `chunks`.
 
     uv run python -m ingest.embed
     uv run python -m ingest.embed --chunking per-advisory-enriched   # into `chunks_enriched`
+    uv run python -m ingest.embed --chunking fixed-size              # into `chunks_fixed`
 
 The enriched option adds a header of CWEs, severity and affected ranges to each chunk (Phase 3,
-experiment 2a); each option has its own table (api/config.py, CHUNK_TABLES).
+experiment 2a). The fixed-size option keeps that header and splits long details into overlapping
+windows, one chunk each, every one repeating the header and summary (experiment 2b). Each option
+has its own table (api/config.py, CHUNK_TABLES).
 
 Incremental: only advisories with no chunk, or modified since their chunk was built, are embedded.
 Withdrawn advisories are left out of the index (and their chunks removed).
@@ -30,6 +33,10 @@ log = logging.getLogger("embed")
 BATCH_SIZE = 256
 SCHEMA = Path(__file__).parent.parent / "infra" / "schema.sql"
 MAX_RANGE_LINES = 20  # 80 advisories have more (up to 406); the rest are summarized as a count
+# Fixed-size windows over `details` (experiment 2b). 1,500 characters is about 400 tokens, which
+# leaves room for the header within the embedding model's 512.
+WINDOW_CHARS = 1500
+WINDOW_OVERLAP = 200
 
 STALE = """
 SELECT a.id, a.aliases, a.summary, a.details, a.modified,
@@ -53,11 +60,13 @@ ORDER BY a.id
 UPSERT = """
 INSERT INTO {chunks} (advisory_id, chunk_index, content, embedding_model, embedding,
                     advisory_modified)
-VALUES (%s, 0, %s, %s, %s, %s)
+VALUES (%s, %s, %s, %s, %s, %s)
 ON CONFLICT (advisory_id, chunk_index) DO UPDATE SET
     content = EXCLUDED.content, embedding_model = EXCLUDED.embedding_model,
     embedding = EXCLUDED.embedding, advisory_modified = EXCLUDED.advisory_modified
 """
+# Windows left over from an earlier, longer version of an advisory.
+TRIM = "DELETE FROM {chunks} WHERE advisory_id = %s AND chunk_index >= %s"
 
 
 def range_text(package: str, introduced: str, fixed: str | None, last: str | None) -> str:
@@ -84,7 +93,9 @@ def enriched_header(cwes, severity, cvss_score, ranges) -> list[str]:
     return lines
 
 
-def chunk_text(advisory_id, aliases, summary, details, packages, header=()) -> str:
+def chunk_text(
+    advisory_id, aliases, summary, details, packages, header=(), details_label="Details"
+) -> str:
     lines = [f"Advisory: {advisory_id}"]
     if aliases:
         lines.append(f"Aliases: {', '.join(aliases)}")
@@ -94,8 +105,49 @@ def chunk_text(advisory_id, aliases, summary, details, packages, header=()) -> s
     if summary:
         lines.append(f"Summary: {summary}")
     if details:
-        lines.append(f"Details: {details}")
+        lines.append(f"{details_label}: {details}")
     return "\n".join(lines)
+
+
+def windows(text: str, size: int = WINDOW_CHARS, overlap: int = WINDOW_OVERLAP) -> list[str]:
+    """Split text into windows of at most `size` characters, each starting `overlap` characters
+    before the previous one ended. Cuts fall on a paragraph, line, sentence or word break in the
+    window's second half where there is one, and windows start on a word."""
+    text = text.strip()
+    out = []
+    start = 0
+    while len(text) - start > size:
+        end = start + size
+        for sep in ("\n\n", "\n", ". ", " "):
+            cut = text.rfind(sep, start + size // 2, end)
+            if cut != -1:
+                end = cut + len(sep)
+                break
+        out.append(text[start:end].strip())
+        nxt = max(end - overlap, start + 1)
+        space = text.find(" ", nxt, end)
+        start = space + 1 if space != -1 else nxt
+    out.append(text[start:].strip())
+    return out
+
+
+def chunk_texts(advisory_id, aliases, summary, details, packages, header=(), window=False):
+    """The advisory's chunks: one, or with `window`, one per window of its details."""
+    parts = windows(details) if window and details else [details]
+    if len(parts) == 1:
+        return [chunk_text(advisory_id, aliases, summary, parts[0], packages, header)]
+    return [
+        chunk_text(
+            advisory_id,
+            aliases,
+            summary,
+            part,
+            packages,
+            header,
+            f"Details (part {i} of {len(parts)})",
+        )
+        for i, part in enumerate(parts, 1)
+    ]
 
 
 def main() -> None:
@@ -104,7 +156,8 @@ def main() -> None:
     parser.add_argument("--chunking", choices=list(CHUNK_TABLES), default="per-advisory")
     args = parser.parse_args()
     table = sql.Identifier(CHUNK_TABLES[args.chunking][0])
-    enriched = args.chunking == "per-advisory-enriched"
+    enriched = args.chunking in ("per-advisory-enriched", "fixed-size")
+    window = args.chunking == "fixed-size"
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # model download chatter
 
@@ -124,26 +177,41 @@ def main() -> None:
         start = time.monotonic()
         for i in range(0, len(rows), BATCH_SIZE):
             batch = rows[i : i + BATCH_SIZE]
-            texts = [
-                chunk_text(
-                    r[0], r[1], r[2], r[3], r[5], enriched_header(*r[6:]) if enriched else ()
+            per_advisory = [
+                chunk_texts(
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    r[5],
+                    enriched_header(*r[6:]) if enriched else (),
+                    window,
                 )
                 for r in batch
             ]
-            vectors = embed_documents(texts)
+            keyed = [
+                (r, i, text)
+                for r, texts in zip(batch, per_advisory, strict=True)
+                for i, text in enumerate(texts)
+            ]
+            vectors = embed_documents([text for _, _, text in keyed])
             with conn.cursor() as cur:
                 cur.executemany(
                     sql.SQL(UPSERT).format(chunks=table),
                     [
-                        (r[0], text, MODEL_NAME, vec, r[4])
-                        for r, text, vec in zip(batch, texts, vectors, strict=True)
+                        (r[0], i, text, MODEL_NAME, vec, r[4])
+                        for (r, i, text), vec in zip(keyed, vectors, strict=True)
                     ],
+                )
+                cur.executemany(
+                    sql.SQL(TRIM).format(chunks=table),
+                    [(r[0], len(texts)) for r, texts in zip(batch, per_advisory, strict=True)],
                 )
             conn.commit()
             done = i + len(batch)
             if done % (BATCH_SIZE * 20) == 0 or done == len(rows):
                 rate = done / (time.monotonic() - start)
-                log.info("  %d/%d embedded (%.0f/s)", done, len(rows), rate)
+                log.info("  %d/%d advisories embedded (%.0f/s)", done, len(rows), rate)
 
         total = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(table)).fetchone()[0]
         log.info("%s table: %d rows", CHUNK_TABLES[args.chunking][0], total)

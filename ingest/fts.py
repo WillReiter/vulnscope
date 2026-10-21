@@ -2,6 +2,7 @@
 
     uv run python -m ingest.fts
     uv run python -m ingest.fts --chunking per-advisory-enriched   # for the enriched chunks
+    uv run python -m ingest.fts --chunking fixed-size              # for the fixed-size windows
 
 Incremental: only chunks with no row, or whose content changed, are indexed. Run it after
 `ingest.embed`. Takes about a minute from scratch.
