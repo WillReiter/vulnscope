@@ -1,0 +1,11 @@
+# Experiment 2a: hybrid retrieval over enriched chunks (CWEs, severity and affected ranges added
+# to each per-advisory chunk). Everything else as configs/hybrid.yaml, the reference since
+# experiment 1.
+retrieval: hybrid
+chunking: per-advisory-enriched
+reranker: none
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20

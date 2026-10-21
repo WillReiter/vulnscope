@@ -225,3 +225,10 @@ Written before building or measuring anything. The outline's experiment 2 compar
   - Little change on the ID slices.
 - **Keep if** `package-below` recall@5 improves, judge correctness falls by no more than 0.2, and hallucination per answered item doesn't rise. If correctness falls more than that but latency halves, the result is recorded and left for the frozen config's trade-off.
 - **Order of measurement:** for each step, run `make retrieval` first (minutes), then the full suite to decide keep or revert.
+
+## 2026-10-20 · Generating on a second machine (`OLLAMA_URL`, `evals/overnight.sh`)
+
+- **Eval runs can generate and judge on another machine**: `OLLAMA_URL=http://<host>:11434 make overnight CONFIG=...`. Postgres, embeddings and the harness stay on the Mac; only Ollama moves. The PC is a Windows machine with an AMD Radeon RX 7800 XT (16 GB), running Ollama 0.40.6 natively with the same model (`qwen3:8b`, ID `500a1f067a9f`) and the same flash-attention and q8_0 KV-cache settings as the Mac. It reads prompts at about 1,830 tokens/s against about 170 on the M1 Pro; on 5 hybrid items, cwe answers took 6–8 s instead of 40–69 s.
+- **Runs record which machine generated them** (`ollama_url` in the run config), and **runs from different machines aren't compared directly.** Floating-point order differs between Metal and ROCm, and 2 of those 5 answers came out different at temperature 0. So the PC gets its own hybrid reference run before experiment 2a is measured there.
+- **Answers now use the judge's context size (24,576 instead of 16,384)**, and every request asks Ollama to keep the model loaded for 30 minutes. Ollama reloads the model (about 14 s) whenever `num_ctx` changes between requests, and on judge items the harness alternates between answering and judging, so the two sizes cost two reloads per item, about 2 hours per run. Prompts all fit in 16k, so the larger window doesn't change what the model sees; it can still shift outputs slightly, which is one more reason the PC runs get their own reference.
+- The overnight script only tries to start Ollama when the URL is local; a remote server that stops responding is logged and retried.

@@ -18,10 +18,17 @@ BASELINE = CONFIGS / "baseline.yaml"
 # What each stage can be set to today. Phase 3 experiments add to these as they're built.
 OPTIONS = {
     "retrieval": ("dense", "hybrid"),
-    "chunking": ("per-advisory",),
+    "chunking": ("per-advisory", "per-advisory-enriched"),
     "reranker": ("none",),
     "embedding_model": ("BAAI/bge-small-en-v1.5",),
     "llm_provider": ("ollama", "anthropic"),
+}
+# Where each chunking option's chunks live: (embedded chunks, full-text index). Each option has
+# its own tables, so building one never touches another's and earlier configs still run as they
+# did. Built by `python -m ingest.embed --chunking <option>`, then `python -m ingest.fts` likewise.
+CHUNK_TABLES = {
+    "per-advisory": ("chunks", "chunk_search"),
+    "per-advisory-enriched": ("chunks_enriched", "chunk_search_enriched"),
 }
 # The model to use when only a provider is named (the API's LLM_PROVIDER override).
 DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
@@ -31,7 +38,7 @@ DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
 class Config:
     name: str
     retrieval: str  # how candidates are found: dense vectors (Phase 3 adds hybrid)
-    chunking: str  # which chunks are searched: one per advisory (Phase 3 adds fixed-size)
+    chunking: str  # which chunks are searched: one per advisory, plain or with a metadata header
     reranker: str  # reordering of the retrieve_k candidates before the top_k are kept
     embedding_model: str  # must match the model the chunks were embedded with
     llm_provider: str

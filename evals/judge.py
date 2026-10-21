@@ -13,10 +13,10 @@ from dataclasses import asdict, dataclass
 
 import httpx
 
-from api.rag import OLLAMA_URL, LLMUnavailableError
+from api.rag import OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, OLLAMA_URL, LLMUnavailableError
 
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen3:8b")
-JUDGE_NUM_CTX = 24576  # the answer's five sources plus the reference advisory
+JUDGE_NUM_CTX = OLLAMA_NUM_CTX  # the answer's five sources plus the reference advisory
 JUDGE_MAX_TOKENS = 4096  # thinking plus JSON; normal grades take ~1-2k, a loop never ends
 JUDGE_OPTIONS = {"temperature": 0.6, "top_p": 0.95, "top_k": 20}
 
@@ -125,6 +125,7 @@ def grade(prompt: str) -> Grade:
                     ],
                     "stream": False,
                     "think": True,
+                    "keep_alive": OLLAMA_KEEP_ALIVE,
                     "format": SCHEMA,
                     "options": {
                         **JUDGE_OPTIONS,

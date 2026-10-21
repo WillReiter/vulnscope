@@ -97,3 +97,29 @@ CREATE TABLE IF NOT EXISTS chunk_search (
     tsv         tsvector NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chunk_search_tsv_idx ON chunk_search USING gin (tsv);
+
+-- Enriched chunks (Phase 3, experiment 2a): one per advisory, like `chunks`, with a header of
+-- CWEs, severity and affected ranges. Separate tables so the plain chunks, and the configs that
+-- use them, stay exactly as they were. Built by `python -m ingest.embed --chunking
+-- per-advisory-enriched` and `python -m ingest.fts --chunking per-advisory-enriched`.
+CREATE TABLE IF NOT EXISTS chunks_enriched (
+    id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    advisory_id         text        NOT NULL REFERENCES advisories (id) ON DELETE CASCADE,
+    chunk_index         int         NOT NULL DEFAULT 0,
+    content             text        NOT NULL,
+    embedding_model     text        NOT NULL,
+    embedding           vector(384) NOT NULL,
+    advisory_modified   timestamptz NOT NULL,
+    UNIQUE (advisory_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS chunks_enriched_embedding_idx
+    ON chunks_enriched USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE IF NOT EXISTS chunk_search_enriched (
+    chunk_id    bigint   PRIMARY KEY REFERENCES chunks_enriched (id) ON DELETE CASCADE,
+    content_md5 text     NOT NULL,
+    tsv         tsvector NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunk_search_enriched_tsv_idx
+    ON chunk_search_enriched USING gin (tsv);

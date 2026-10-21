@@ -306,6 +306,8 @@ def main() -> None:
         "run_id": run_id,
         **cfg.to_dict(),
         "judge_model": None if args.no_judge else judge.JUDGE_MODEL,
+        # Which machine generated it: outputs can differ slightly across hardware.
+        "ollama_url": rag.OLLAMA_URL,
         "sets": args.sets,
         "limit_per_slice": args.limit,
     }

@@ -14,14 +14,19 @@ import anthropic
 import httpx
 import psycopg
 from pgvector.psycopg import register_vector
+from psycopg import sql
 
-from api.config import Config
+from api.config import CHUNK_TABLES, Config
 from api.embeddings import MODEL_NAME, embed_query
 
 EFFORT = "medium"
+# Point this at another machine to generate there (e.g. a PC with a faster GPU on the LAN).
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
-# Ollama's default context window is too small for five advisories plus the system prompt.
-OLLAMA_NUM_CTX = 16384
+# Ollama's default context window is too small for five advisories plus the system prompt. The
+# judge needs 24k (the answer's sources plus the reference), and Ollama reloads the model, about
+# 14 s, whenever num_ctx changes between requests, so answers use the judge's size too.
+OLLAMA_NUM_CTX = 24576
+OLLAMA_KEEP_ALIVE = "30m"  # keep the model loaded between items; the default 5 min can lapse
 
 SYSTEM_PROMPT = """\
 You answer questions about software security advisories for developers.
@@ -87,20 +92,25 @@ def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> li
     """The top k chunks for the question, by the config's retrieval mode."""
     if cfg.embedding_model != MODEL_NAME:
         raise ValueError(f"chunks are embedded with {MODEL_NAME}, not {cfg.embedding_model}")
-    if (cfg.chunking, cfg.reranker) != ("per-advisory", "none"):
+    if cfg.chunking not in CHUNK_TABLES or cfg.reranker != "none":
         raise ValueError(f"no retriever for {cfg.chunking}/{cfg.reranker}")
+    chunks, search = CHUNK_TABLES[cfg.chunking]
     if cfg.retrieval == "dense":
-        return retrieve_dense(conn, question, k)
+        return retrieve_dense(conn, question, k, chunks)
     if cfg.retrieval == "hybrid":
-        return retrieve_hybrid(conn, question, k)
+        return retrieve_hybrid(conn, question, k, chunks, search)
     raise ValueError(f"no retriever for {cfg.retrieval}")
 
 
-def retrieve_dense(conn: psycopg.Connection, question: str, k: int) -> list[Source]:
+def retrieve_dense(
+    conn: psycopg.Connection, question: str, k: int, chunks: str = "chunks"
+) -> list[Source]:
     register_vector(conn)
     rows = conn.execute(
-        "SELECT advisory_id, 1 - (embedding <=> %(q)s) AS score, content FROM chunks"
-        " WHERE embedding_model = %(model)s ORDER BY embedding <=> %(q)s LIMIT %(k)s",
+        sql.SQL(
+            "SELECT advisory_id, 1 - (embedding <=> %(q)s) AS score, content FROM {}"
+            " WHERE embedding_model = %(model)s ORDER BY embedding <=> %(q)s LIMIT %(k)s"
+        ).format(sql.Identifier(chunks)),
         {"q": embed_query(question), "model": MODEL_NAME, "k": k},
     ).fetchall()
     return [Source(r[0], float(r[1]), r[2]) for r in rows]
@@ -120,64 +130,81 @@ SELECT id, aliases FROM advisories WHERE id = ANY(%(ids)s) OR aliases && %(ids)s
 """
 GROUP_CHUNKS_SQL = """
 SELECT c.advisory_id, c.content
-FROM chunks c JOIN advisories a ON a.id = c.advisory_id
+FROM {chunks} c JOIN advisories a ON a.id = c.advisory_id
 WHERE a.id = ANY(%(ids)s) OR a.aliases && %(ids)s
 """
 
 FULLTEXT_SQL = """
 SELECT c.advisory_id, c.content
-FROM chunk_search s JOIN chunks c ON c.id = s.chunk_id
+FROM {search} s JOIN {chunks} c ON c.id = s.chunk_id
 WHERE s.tsv @@ to_tsquery('simple', %(q)s)
 ORDER BY ts_rank_cd(s.tsv, to_tsquery('simple', %(q)s)) DESC, c.advisory_id
 LIMIT %(k)s
 """
 
 
-_lexeme_counts: tuple[dict[str, int], int] | None = None
+_lexeme_counts: dict[str, tuple[dict[str, int], int]] = {}
 
 
-def lexeme_doc_counts(conn: psycopg.Connection) -> tuple[dict[str, int], int]:
+def lexeme_doc_counts(
+    conn: psycopg.Connection, search: str = "chunk_search"
+) -> tuple[dict[str, int], int]:
     """How many chunks each lexeme appears in (Postgres's ts_rank has no IDF of its own).
-    Computed once per process; about 1.5 s."""
-    global _lexeme_counts
-    if _lexeme_counts is None:
-        stat = "SELECT word, ndoc FROM ts_stat('SELECT tsv FROM chunk_search')"
+    Computed once per process and full-text table; about 1.5 s."""
+    if search not in _lexeme_counts:
+        # ts_stat takes its query as text; the table name comes from CHUNK_TABLES, not input.
+        stat = sql.SQL("SELECT word, ndoc FROM ts_stat({})").format(
+            sql.Literal(f"SELECT tsv FROM {search}")
+        )
         counts = dict(conn.execute(stat).fetchall())
-        total = conn.execute("SELECT count(*) FROM chunk_search").fetchone()[0]
-        _lexeme_counts = (counts, total)
-    return _lexeme_counts
+        total = conn.execute(
+            sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(search))
+        ).fetchone()[0]
+        _lexeme_counts[search] = (counts, total)
+    return _lexeme_counts[search]
 
 
-def fulltext_query(conn: psycopg.Connection, question: str) -> str | None:
+def fulltext_query(
+    conn: psycopg.Connection, question: str, search: str = "chunk_search"
+) -> str | None:
     """An OR query over the question's distinctive lexemes, or None if it has none."""
     lexemes = conn.execute(
         "SELECT tsvector_to_array(to_tsvector('english', %s))", [question]
     ).fetchone()[0]
-    counts, total = lexeme_doc_counts(conn)
+    counts, total = lexeme_doc_counts(conn, search)
     keep = [w for w in lexemes if counts.get(w, 0) <= COMMON_LEXEME_SHARE * total]
     if not keep:
         return None
     return " | ".join("'" + w.replace("'", "''") + "'" for w in keep)
 
 
-def retrieve_hybrid(conn: psycopg.Connection, question: str, k: int) -> list[Source]:
+def retrieve_hybrid(
+    conn: psycopg.Connection,
+    question: str,
+    k: int,
+    chunks: str = "chunks",
+    search: str = "chunk_search",
+) -> list[Source]:
     """Advisories named by ID in the question first (with their duplicate records), then the
     rest by reciprocal rank fusion of dense and full-text rankings. Scores are fusion scores,
     with named advisories above every fused one."""
+    tables = {"chunks": sql.Identifier(chunks), "search": sql.Identifier(search)}
     ids = list(dict.fromkeys(ID_PATTERN.findall(question)))
     out: list[Source] = []
     if ids:
         hits = conn.execute(EXACT_ID_SQL, {"ids": ids}).fetchall()
         group = sorted({i for adv, aliases in hits for i in (adv, *aliases)})
-        rows = conn.execute(GROUP_CHUNKS_SQL, {"ids": group}).fetchall() if group else []
+        group_sql = sql.SQL(GROUP_CHUNKS_SQL).format(**tables)
+        rows = conn.execute(group_sql, {"ids": group}).fetchall() if group else []
         # Advisories named in the question first, then their duplicate records.
         rows.sort(key=lambda r: (r[0] not in ids, r[0]))
         out = [Source(adv, 1.0, content) for adv, content in rows][:k]
     taken = {s.advisory_id for s in out}
 
-    dense = retrieve_dense(conn, question, FUSION_DEPTH)
-    query = fulltext_query(conn, question)
-    text = conn.execute(FULLTEXT_SQL, {"q": query, "k": FUSION_DEPTH}).fetchall() if query else []
+    dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks)
+    query = fulltext_query(conn, question, search)
+    fulltext_sql = sql.SQL(FULLTEXT_SQL).format(**tables)
+    text = conn.execute(fulltext_sql, {"q": query, "k": FUSION_DEPTH}).fetchall() if query else []
     fused: dict[str, float] = {}
     contents = {}
     for ranking in ([(s.advisory_id, s.content) for s in dense], text):
@@ -240,6 +267,7 @@ def generate_ollama(prompt: str, model: str) -> Generation:
                 "stream": False,
                 "think": False,  # thinking roughly triples local generation time
                 "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": 0},
+                "keep_alive": OLLAMA_KEEP_ALIVE,
             },
             timeout=600,
         )

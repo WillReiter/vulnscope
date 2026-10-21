@@ -48,6 +48,7 @@ def main() -> None:
     cfg = pipeline.Config(**json.loads(saved.read_text())) if saved.exists() else pipeline.load()
     config = {**source["config"], "run_id": run_id, "rejudge_of": args.run_id}
     config["judge_model"] = judge.JUDGE_MODEL
+    config["judge_ollama_url"] = rag.OLLAMA_URL
     items = {i["id"]: i for i in load_items(source["config"]["sets"].split(","), None)}
     records = source["records"]
     with psycopg.connect(args.dsn) as conn, partial.open("a") as out:
