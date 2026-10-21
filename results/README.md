@@ -8,6 +8,63 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 1: hybrid retrieval · `2026-10-19-8353f9e-hybrid`
+
+**Change:** `configs/hybrid.yaml`, an exact-ID fast path, then reciprocal rank fusion of dense and
+full-text search (see DECISIONS, "Experiment 1"). Everything else as the baseline. Run locally
+from 2026-10-19 08:27 to 2026-10-20 09:05 CDT in one attempt, 0 errors, at $0. Baseline judge
+numbers are those of `2026-10-19-1dcce31-rejudge` with the decline-rule correction, the same
+judge and rules this run used.
+
+| slice | R@5 | exact | F1 | halluc. | declined | J-correct | J-faithful | J-cite |
+|---|---|---|---|---|---|---|---|---|
+| cwe | 0.00 → **1.00** | 0.00 → 0.17 | – → 0.19 | 0.000 → 0.000 | – | – | – | – |
+| version-in | 0.16 → **1.00** | 0.16 → **0.75** | – | 0.000 → 0.002 | – | – | – | – |
+| version-out | 0.15 → **1.00** | 0.06 → 0.28 | – | 0.006 → 0.006 | – | – | – | – |
+| package-below | 0.38 → 0.45 | 0.12 → 0.12 | 0.37 → 0.44 | 0.008 → 0.002 | – | – | – | – |
+| explain | 0.17 → **1.00** | – | – | 0.000 → 0.000 | 0.81 → 0.00 | 1.68 → **4.78** | 4.82 → 4.86 | 1.68 → **4.91** |
+| recent | 0.06 → **1.00** | – | – | 0.000 → 0.030 | 0.93 → 0.00 | 1.25 → **4.36** | 4.93 → 4.51 | 1.20 → **4.58** |
+| unanswerable | – | – | – | 0.000 → 0.000 | 0.94 → 0.90 | 5.00 → 4.92 | 5.00 → 4.92 | 5.00 → 4.92 |
+| **all** | 0.17 → **0.88** | 0.08 → **0.33** | 0.19 → 0.32 | 0.003 → 0.004 | 0.88 → 0.18 | 2.18 → **4.64** | 4.90 → 4.73 | 2.16 → **4.78** |
+
+**Latency and cost:** answer p50 8.5 → 21.5 s, p95 53.6 → 74.4 s; output 65 → 98 tokens. Retrieval
+itself adds about 15 ms. The rest is the model reading and answering from relevant advisories,
+which are longer than the ones dense search returned and which it now answers from instead of
+declining. Cost delta $0.
+
+**Against the hypothesis:** recall, the decline rate (88% → 18%, under the predicted 20%) and
+`version-in` (0.75, predicted about 0.8) held. `version-out` (0.28, predicted 0.35) and especially
+`cwe` exact (0.17, predicted over 0.70) fell short with the advisory retrieved on every item, so
+they're generation or scoring problems now, not retrieval. The latency prediction was wrong:
+retrieval cost tens of milliseconds as predicted, but the prompts it builds roughly doubled
+generation time.
+
+**Verdict: keep.** The keep rule was "recall@5 and judge correctness both improve and
+hallucination doesn't rise". The first two improve by a wide margin. Hallucination went from
+0.003 to 0.004 overall, all of it in `recent` (0 → 3 of 99), so the rule's last clause is
+technically missed. The 3 flags, read by hand:
+
+- `judge-179` and `judge-198`: the model copied a 5-digit CVE number wrong (CVE-2026-87996 as
+  CVE-2026-8796). The version and the cited advisory are right. A real error, but a copying slip,
+  not an invented fact.
+- `judge-191`: a real hallucination. The answer says to upgrade `unstructured` to 0.22.27, a
+  version in none of the shown advisories. The judge caught it too (faithfulness 1).
+
+The baseline scored 0 here because it declined 93% of these questions; an answer that's never
+given can't be wrong. One invented version in 99 answers isn't a reason to go back to
+declining them all, so the change is kept, and the slip is logged for experiment 5 (answer
+checks).
+
+**Why `cwe` exact stayed at 0.17 (failure review):** the CWE isn't in the chunks. Chunks hold
+the ID, aliases, packages, summary and details, but not the advisory's CWE field, and only 23 of
+500 source chunks mention their CWE ID in the text. With the right advisory retrieved every time,
+the model guesses from the description (right 17% of the time, e.g. XSS → CWE-79) or borrows a
+CWE ID that some other shown advisory mentions (403 of 500 answers use only CWE IDs found in the
+shown chunks; CWE-1188 and CWE-78 alone make up 245 answers). So `cwe` measures whether the
+chunk carries the metadata, which is a chunking question: experiment 2 should put CWEs, and
+likely the affected ranges and severity, into the chunk text. The baseline review's explanation
+for `cwe` (hub advisories crowding out retrieval) was true but not the whole story.
+
 ## Judge rejudge, rubric v2 · `2026-10-19-1dcce31-rejudge`
 
 **Setup:** the answers from `2026-10-16-45a4de5`, regraded with the faithfulness rubric that
