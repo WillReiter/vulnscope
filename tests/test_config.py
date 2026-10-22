@@ -59,3 +59,13 @@ def test_the_api_override_switches_provider_with_its_own_model(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "ollama")
     monkeypatch.setenv("OLLAMA_MODEL", "qwen3:4b")
     assert api_config().llm_model == "qwen3:4b"
+
+
+def test_version_checks_is_optional_and_off_by_default(tmp_path):
+    assert config.load().version_checks == "none"
+    path = write(tmp_path)
+    path.write_text(path.read_text() + "\nversion_checks: computed\n")
+    assert config.load(path).version_checks == "computed"
+    path.write_text(path.read_text().replace("computed", "llm"))
+    with pytest.raises(ValueError, match="isn't built yet"):
+        config.load(path)

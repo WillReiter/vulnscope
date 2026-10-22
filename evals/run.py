@@ -156,10 +156,14 @@ def run_item(item: dict, lookups: Lookups, cfg: pipeline.Config, use_judge: bool
     top = rag.retrieve(lookups.conn, item["question"], cfg.retrieve_k, cfg)
     retrieval_ms = round((time.perf_counter() - t0) * 1000)
     shown = top[: cfg.top_k]
-    ans = rag.answer(item["question"], shown, cfg, retrieval_ms)
+    facts = rag.check_versions(lookups.conn, item["question"], cfg)
+    shown = rag.with_checked(lookups.conn, item["question"], shown, facts, cfg)
+    ans = rag.answer(item["question"], shown, cfg, retrieval_ms, facts)
 
     retrieved_ids = [s.advisory_id for s in top]
-    grounded_ids, grounded_versions = lookups.grounding([s.advisory_id for s in shown])
+    # Advisories named in a version check were given to the model too.
+    checked = facts.advisory_ids if facts else []
+    grounded_ids, grounded_versions = lookups.grounding([s.advisory_id for s in shown] + checked)
     record = {
         "id": item["id"],
         "set": item["set"],
@@ -177,6 +181,8 @@ def run_item(item: dict, lookups: Lookups, cfg: pipeline.Config, use_judge: bool
             ans.answer, item["question"], lookups.known_ids, grounded_ids, grounded_versions
         ),
     }
+    if facts:
+        record["version_check"] = facts.text
     if item["set"] == "judge":
         record["declined"] = scoring.declined(ans.answer, item["question"])
     if use_judge and item["set"] == "judge":
@@ -188,6 +194,7 @@ def run_item(item: dict, lookups: Lookups, cfg: pipeline.Config, use_judge: bool
             lookups.reference_text(item["source_ids"]),
             [(s.advisory_id, s.content) for s in shown],
             ans.answer,
+            rag.facts_block(facts) if facts else None,
         )
         try:
             record["judge"] = judge.apply_decline_rules(

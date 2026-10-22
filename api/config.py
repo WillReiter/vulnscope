@@ -7,7 +7,7 @@ the file is loaded, not halfway through a 16-hour run. Each run records its full
 results file says exactly what produced it.
 """
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import MISSING, asdict, dataclass, fields
 from pathlib import Path
 
 import yaml
@@ -22,6 +22,7 @@ OPTIONS = {
     "reranker": ("none",),
     "embedding_model": ("BAAI/bge-small-en-v1.5",),
     "llm_provider": ("ollama", "anthropic"),
+    "version_checks": ("none", "computed"),
 }
 # Where each chunking option's chunks live: (embedded chunks, full-text index). Each option has
 # its own tables, so building one never touches another's and earlier configs still run as they
@@ -50,6 +51,10 @@ class Config:
     llm_model: str
     top_k: int  # advisories shown to the model
     retrieve_k: int  # candidates retrieved; the eval scores recall@retrieve_k
+    # Experiment 5: "computed" answers recognized version questions from the affected tables
+    # (api/checks.py) and gives the result to the model. Optional, so earlier configs and the
+    # configs saved with earlier runs load unchanged.
+    version_checks: str = "none"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -59,10 +64,12 @@ def load(path: str | Path = BASELINE) -> Config:
     path = Path(path)
     raw = yaml.safe_load(path.read_text()) or {}
     names = {f.name for f in fields(Config)}
+    optional = {f.name: f.default for f in fields(Config) if f.default is not MISSING}
     unknown = set(raw) - names
-    missing = names - set(raw) - {"name"}
+    missing = names - set(raw) - {"name"} - set(optional)
     if unknown or missing:
         raise ValueError(f"{path}: unknown keys {sorted(unknown)}, missing keys {sorted(missing)}")
+    raw = {**optional, **raw}
     for key, allowed in OPTIONS.items():
         if raw[key] not in allowed:
             raise ValueError(f"{path}: {key} {raw[key]!r} isn't built yet; options: {allowed}")

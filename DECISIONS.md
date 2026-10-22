@@ -293,3 +293,34 @@ Built as the hypothesis describes, with these choices and departures:
   - **`package-below` is capped by `top_k`.** 77 of 500 items expect more than 5 advisory groups and can't be answered exactly when the model sees 5. A list question needs either a larger `top_k` or an answer built from the `affected` table, which is experiment 5's territory.
   - **The model drops advisories from lists.** Where all fit in 5, precision is 1.0 on 363 of 375 misses, so the errors are omissions. The model tends to list only the advisories whose fix boundary equals the asked version.
   - **The `GHSA-xxxx-xxxx-xxxx` placeholder** appears in answers in both 2a and 2b. The system prompt's citation example is the likely source; it's for experiment 5's answer checks.
+
+## 2026-10-21 · Experiment 5 hypothesis (run before 3 and 4): computed version checks
+
+Written before building or measuring anything. **Run out of the outline's order, by the user's choice.** After experiment 2, recall@20 is 1.00 on every slice, so the reranker (3) and embedding-model (4) experiments would have almost nothing to measure on the current set. The remaining errors on the version slices are the model's version reasoning, which is what experiment 5 replaces. Experiments 3 and 4 follow, measured against this one's winner.
+
+- **Change** (`version_checks: computed`; the default `none` keeps every earlier config as it was):
+  - **Version checks in code.** When a question names "<ecosystem> package <name>" with a version (npm or PyPI, the ecosystems `api/versions.py` orders), the pipeline computes the answer from the `affected` and `affected_versions` tables with `api/versions.py`, the same functions that built the eval set's expected answers. It puts the result in a `<version_check>` block in the prompt, ahead of the question.
+    - "Is … <version> affected by <ID>?": a verdict for the named advisory's group, quoting the range it falls in or the ranges it misses.
+    - "Which advisories affect … below <version>?": every advisory group with an affected version below it, one line each with its ranges. This list isn't limited by `top_k`.
+  - **The model still writes the answer** from the block and the advisories. A question the parser doesn't recognise gets no block and is answered as before.
+- **Expected effect**, against `2026-10-21-2de6645-fixed-size`:
+  - **`version-in` exact 0.80 → over 0.95, and `version-out` 0.53 → over 0.85.** The verdict is given, so what's left is the model contradicting it and the verdict scorer's misses on mixed phrasing.
+  - **`package-below` exact 0.25 → over 0.70, and F1 0.68 → over 0.90.** This includes the 77 items with more than 5 groups, which are unanswerable today. The remaining risk is the model shortening a long list.
+  - **`cwe`, `explain` and `recent` unchanged:** they get no block. Of the `unanswerable` items, only the 4 fake-CVE questions about PyPI `requests` match the parser. Their block says no advisory in the database has that ID, so their declines should hold.
+  - **Hallucination per answered item at or below 6.** Range-derived versions such as "up to 2.6.3" should mostly disappear, since the verdict comes with its range.
+  - **Latency:** about the same. The block is 50–400 tokens, and range reasoning in answers should get shorter.
+- **Harness changes, needed so the measurement is fair:**
+  - Advisories listed in the block count as shown when grounding IDs and versions for the hallucination check.
+  - The judge sees the block alongside the advisories, so faithfulness is graded against everything the model was given.
+  - Neither change touches earlier runs' records.
+- **Keep if** `version-in`, `version-out` and `package-below` exact all improve, judge correctness doesn't fall, and hallucination per answered item doesn't rise.
+
+## 2026-10-21 · Experiment 5 build: computed version checks (`api/checks.py`)
+
+- **The checks reproduce the eval set's answers.** Over all 2,249 items with no LLM, the computed verdict matches the expected answer on 1,000 of 1,000 `version-in`/`version-out` items, and the computed list matches on 499 of 500 `package-below` items. Each check takes about 1 ms. No `cwe`, `explain` or `recent` item gets a block. 4 of 50 `unanswerable` items do (the fake-CVE `requests` questions; the block says no advisory has that ID).
+- **The one mismatch is the eval set's error.** auto-1844 asks about PyPI `Django` below 0.95.3. PyPI names are case-insensitive, so the check counts advisories filed under `Django` and `django` (54). The generator compared names exactly, so its answer has only the 3 advisories filed under `Django`. The check isn't changed to copy that. The item stays in the set, since items aren't edited between experiments; this note explains its score.
+- **Two adjustments after a 3-question smoke test on the PC, before any measurement:**
+  - **The list block says outright that every advisory applies and should be listed.** On its own this didn't change the answer.
+  - **A list check's advisories are added to the shown sources** (`rag.with_checked`), each with its window nearest the question, up to 15 sources in all. The model listed exactly the 5 advisories it was shown for url-parse below 1.5.7 and ignored the 3 that were only in the block. With them shown, it listed all 8.
+  - Recall@k is still scored on retrieval's output, so it isn't affected. The prompt grows only for list questions about packages with more than 5 groups.
+- **Seen in the smoke test, left for the full run to measure:** for exifreader below 4.39.0, the model dropped one of 4 advisories it could see (GHSA-pj96).

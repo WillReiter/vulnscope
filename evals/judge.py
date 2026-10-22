@@ -100,8 +100,13 @@ def build_prompt(
     reference_text: str,
     sources: list[tuple[str, str]],
     answer: str | None,
+    version_check: str | None = None,
 ) -> str:
+    """The judge's input. A computed version check (experiment 5) is part of what the model was
+    given, so it goes with the retrieved advisories; without one the prompt is unchanged."""
     shown = "\n\n".join(f'<advisory id="{i}">\n{content}\n</advisory>' for i, content in sources)
+    if version_check:
+        shown += f"\n\n{version_check}"
     return (
         f"<question>{question}</question>\n"
         f"<expected_behavior>{expected_behavior}</expected_behavior>\n"

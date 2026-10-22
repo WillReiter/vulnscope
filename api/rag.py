@@ -16,6 +16,7 @@ import psycopg
 from pgvector.psycopg import register_vector
 from psycopg import sql
 
+from api.checks import Facts, version_facts
 from api.config import CHUNK_TABLES, Config
 from api.embeddings import MODEL_NAME, embed_query
 
@@ -62,6 +63,7 @@ class Answer:
     model: str = ""
     usage: dict = field(default_factory=dict)
     latency_ms: dict = field(default_factory=dict)
+    facts: Facts | None = None  # the computed version check given to the model, if any
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -301,11 +303,65 @@ def retrieve_hybrid(
     return out
 
 
-def build_prompt(question: str, sources: list[Source]) -> str:
+FACTS_PREAMBLE = (
+    "Computed by code from the advisories' affected version ranges, not inferred. Use it for "
+    "whether a version is affected and for which advisories apply, and cite the advisory IDs "
+    "it names."
+)
+
+
+def facts_block(facts: Facts) -> str:
+    return f"<version_check>\n{FACTS_PREAMBLE}\n{facts.text}\n</version_check>"
+
+
+def check_versions(conn: psycopg.Connection, question: str, cfg: Config) -> Facts | None:
+    """The config's version check for the question (experiment 5), or None."""
+    return version_facts(conn, question) if cfg.version_checks == "computed" else None
+
+
+# A list check can name more advisories than top_k; the model lists only those it can read, so
+# they're shown too, up to this many sources in all.
+MAX_CHECKED_SOURCES = 15
+CHECKED_CHUNKS_SQL = """
+SELECT advisory_id, content FROM {chunks}
+WHERE advisory_id = ANY(%(ids)s)
+ORDER BY embedding <=> %(q)s, chunk_index
+"""
+
+
+def with_checked(
+    conn: psycopg.Connection,
+    question: str,
+    sources: list[Source],
+    facts: Facts | None,
+    cfg: Config,
+) -> list[Source]:
+    """The sources plus each advisory a list check names that isn't among them, with its chunk
+    nearest the question, in the check's order."""
+    if not facts or not facts.listed:
+        return sources
+    have = {s.advisory_id for s in sources}
+    missing = [a for a in facts.listed if a not in have]
+    room = MAX_CHECKED_SOURCES - len(sources)
+    if not missing or room <= 0:
+        return sources
+    register_vector(conn)
+    chunks = sql.Identifier(CHUNK_TABLES[cfg.chunking][0])
+    rows = conn.execute(
+        sql.SQL(CHECKED_CHUNKS_SQL).format(chunks=chunks),
+        {"ids": missing, "q": embed_query(question)},
+    ).fetchall()
+    best = dict(reversed(rows))  # the first (nearest) chunk per advisory wins
+    extra = [Source(a, 0.0, best[a]) for a in missing if a in best][:room]
+    return sources + extra
+
+
+def build_prompt(question: str, sources: list[Source], facts: Facts | None = None) -> str:
     docs = "\n\n".join(
         f'<advisory id="{s.advisory_id}">\n{s.content}\n</advisory>' for s in sources
     )
-    return f"<advisories>\n{docs}\n</advisories>\n\nQuestion: {question}"
+    check = f"{facts_block(facts)}\n\n" if facts else ""
+    return f"<advisories>\n{docs}\n</advisories>\n\n{check}Question: {question}"
 
 
 def generate_anthropic(prompt: str, model: str) -> Generation:
@@ -375,11 +431,17 @@ def generate(prompt: str, cfg: Config) -> Generation:
     raise ValueError(f"unknown llm_provider {cfg.llm_provider!r}")
 
 
-def answer(question: str, sources: list[Source], cfg: Config, retrieval_ms: int = 0) -> Answer:
+def answer(
+    question: str,
+    sources: list[Source],
+    cfg: Config,
+    retrieval_ms: int = 0,
+    facts: Facts | None = None,
+) -> Answer:
     """Generate an answer from already-retrieved sources (the eval harness retrieves more than
-    it passes on, to score recall@20)."""
+    it passes on, to score recall@20) and any computed version check."""
     t0 = time.perf_counter()
-    gen = generate(build_prompt(question, sources), cfg)
+    gen = generate(build_prompt(question, sources, facts), cfg)
     generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))
@@ -396,10 +458,13 @@ def answer(question: str, sources: list[Source], cfg: Config, retrieval_ms: int 
             "generation": generation_ms,
             "total": retrieval_ms + generation_ms,
         },
+        facts=facts,
     )
 
 
 def ask(conn: psycopg.Connection, question: str, cfg: Config, k: int | None = None) -> Answer:
     t0 = time.perf_counter()
     sources = retrieve(conn, question, k or cfg.top_k, cfg)
-    return answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000))
+    facts = check_versions(conn, question, cfg)
+    sources = with_checked(conn, question, sources, facts, cfg)
+    return answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000), facts)

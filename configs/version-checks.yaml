@@ -1,0 +1,12 @@
+# Experiment 5 (run before 3 and 4): version questions answered from computed checks of the
+# affected ranges (api/checks.py). Everything else as configs/fixed-size.yaml, the reference
+# since experiment 2b.
+retrieval: hybrid-package
+chunking: fixed-size
+reranker: none
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20
+version_checks: computed    # npm/PyPI version questions get a <version_check> block

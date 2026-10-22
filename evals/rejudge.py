@@ -64,6 +64,8 @@ def main() -> None:
                 shown = rag.retrieve(conn, item["question"], cfg.top_k, cfg)
                 if [c.advisory_id for c in shown] != record["retrieved"][: cfg.top_k]:
                     sys.exit(f"{record['id']}: retrieval no longer matches the run")
+                facts = rag.check_versions(conn, item["question"], cfg)
+                shown = rag.with_checked(conn, item["question"], shown, facts, cfg)
                 prompt = judge.build_prompt(
                     item["question"],
                     item["expected_behavior"],
@@ -71,6 +73,7 @@ def main() -> None:
                     lookups.reference_text(item["source_ids"]),
                     [(c.advisory_id, c.content) for c in shown],
                     record["answer"],
+                    rag.facts_block(facts) if facts else None,
                 )
                 record["judge_before"] = record.pop("judge", None)
                 record.pop("judge_error", None)
