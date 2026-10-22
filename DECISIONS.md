@@ -324,3 +324,21 @@ Written before building or measuring anything. **Run out of the outline's order,
   - **A list check's advisories are added to the shown sources** (`rag.with_checked`), each with its window nearest the question, up to 15 sources in all. The model listed exactly the 5 advisories it was shown for url-parse below 1.5.7 and ignored the 3 that were only in the block. With them shown, it listed all 8.
   - Recall@k is still scored on retrieval's output, so it isn't affected. The prompt grows only for list questions about packages with more than 5 groups.
 - **Seen in the smoke test, left for the full run to measure:** for exifreader below 4.39.0, the model dropped one of 4 advisories it could see (GHSA-pj96).
+
+## 2026-10-22 · Experiment 5 result: keep computed version checks
+
+- **Kept.** Against `2026-10-21-2de6645-fixed-size`, the full run (`2026-10-22-64dc494-version-checks`) raised `version-in` exact from 0.80 to 1.00, `version-out` from 0.53 to 1.00, and `package-below` from 0.25 to 0.76 (F1 0.68 → 0.92). Judge correctness held at 4.92, and hallucination per answered item fell from 6 to 3 of about 2,200. All three keep clauses hold with no override. Every prediction in the hypothesis was met. Answer p95 rose from 3.8 to 4.2 s, all of it from the longer `package-below` prompts. Numbers and the failure review are in `results/README.md`.
+- **`configs/version-checks.yaml` is the reference for experiments 3 and 4.** All slices now have recall@20 1.00, and the version slices barely depend on retrieval, so those experiments can mostly move only `package-below` recall@5 (0.90), `cwe` exact (0.94) and the judge slices.
+- **Open problems, from the failure review:**
+  - **`package-below` omissions remain**, 119 of 500 items. Half of them list only the advisories whose bound equals the asked version, despite the block. The model writing the list is now the limit. The list could be printed by code (with the model adding prose), or the block's wording could be changed. Either would be a follow-up with its own before/after numbers.
+  - **Fake-CVE questions with a real package get "No, … not affected"** followed by "no advisory has that ID", where 2b declined. The judge scores these 5, but the opening claim is stronger than the evidence. A block that says "unknown ID: decline" rather than giving a verdict-like line would likely fix it.
+- **Interrupted launch:** the first launch stalled at 52 items with `No route to host` to the PC (apparently macOS Local Network access lost when the launching shell closed). It was relaunched from a live shell under the same run ID and resumed. Same code and config throughout.
+
+## 2026-10-22 · Experiment 5 result: keep computed version checks
+
+- **Kept.** Against 2b (`2026-10-21-2de6645-fixed-size`), the full run (`2026-10-22-64dc494-version-checks`) raised `version-in` exact from 0.80 to 1.00, `version-out` from 0.53 to 1.00 and `package-below` from 0.25 to 0.76 (F1 0.68 → 0.92). Judge correctness held at 4.92, and hallucination per answered item fell from 6 to 3. All keep clauses hold. Numbers and the failure review are in `results/README.md`.
+- **`configs/version-checks.yaml` is the reference** for experiments 3 and 4, which come next, and for 6.
+- **Follow-ups, each small enough to bundle into a later experiment's change list rather than run alone:**
+  - **The unknown-ID block overstates.** "No advisory in the database has the ID … so there is nothing to check" led 3 of the 4 fake-CVE `requests` questions to answer "not affected" instead of declining. The block should say that the database has no record of the ID, so it can't say whether the version is affected.
+  - **List answers are still shortened by the model** on 118 of 500 `package-below` items. Assembling the list in code would remove the last of the model's part in the answer; it's an answer-format change and would need the judge set's behaviour checked too.
+- **The outline's checkpoint** asks for at least five recorded experiments. So far there are 1, 2a, 2b and 5. Experiments 3 (reranker) and 4 (embedding model) are next. With recall@20 at 1.00 on the current set, their likely result is "no measurable gain", which is still a recorded result. The more useful measure for them may be latency and the `package-below` recall@5 of 0.90.
