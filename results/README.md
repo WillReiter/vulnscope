@@ -8,6 +8,45 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 3: cross-encoder reranker · retrieval preview only (reverted)
+
+**Change:** `configs/reranker.yaml`, which is `version-checks` plus `reranker:
+BAAI/bge-reranker-base`. A cross-encoder reorders the top 20 candidates before the top 5 are
+kept, and advisories named by ID stay first (see DECISIONS, "Experiment 3 hypothesis").
+`configs/reranker-minilm.yaml` swaps in `Xenova/ms-marco-MiniLM-L-6-v2` as a reference. Both run
+through fastembed on the Mac's CPU (M1 Pro).
+
+**No full run.** The retrieval preview alone fails the latency clause, so the experiment was
+reverted on the preview, by the user's choice (DECISIONS, "Experiment 3 result"). Files:
+`2026-10-22-34fae01-dirty-reranker.retrieval.md` and `…-reranker-minilm.retrieval.md`; the code
+is the commit that records this result.
+
+| retrieval | `package-below` R@5 | `package-below` MRR | all R@5 | p50 ms | p95 ms |
+|---|---|---|---|---|---|
+| none (`version-checks`, from the 2b preview) | 0.904 | 0.986 | 0.978 | 27 | ~60 |
+| MiniLM-L6 | 0.911 | 0.996 | 0.980 | 708 | 854 |
+| bge-reranker-base | 0.908 | 0.995 | 0.979 | 3,961 | 4,783 |
+
+Every other slice stays at recall@5 1.00, R@20 is unchanged everywhere (the reranker only
+reorders the top 20), and the cost delta is $0.
+
+**Against the hypothesis:**
+
+- **`package-below` recall@5 moved by less than 0.01**, inside the predicted 0.90 ± 0.03. MRR
+  rose from 0.986 to 0.995, so the first advisory shown is right slightly more often. With the
+  version check already showing every advisory it lists, that wouldn't reach the answers.
+- **Latency was far above the prediction** of several hundred ms. bge-reranker-base adds about
+  4 s at p50 and 4.7 s at p95 to retrieval alone, against a 1 s budget for the whole answer.
+  Pinned items pay it too (`cwe` p50 4.7 s): their 19 filler candidates are still reranked, each a
+  window of up to about 1,500 characters. `package-below` is cheaper (p50 0.6 s) only because a
+  package has fewer candidates.
+- MiniLM is 5–6 times faster and scores as well here, but still adds about 0.8 s at p95 for no
+  measurable gain.
+
+**Verdict: revert.** `configs/version-checks.yaml` stays the reference. The reranker stays
+available as a config option, so a set with free-text questions (where a reranker usually helps
+most) could test it later.
+
 ## Experiment 5: computed version checks · `2026-10-22-64dc494-version-checks`
 
 **Change:** `configs/version-checks.yaml`, which is `fixed-size` plus `version_checks: computed`

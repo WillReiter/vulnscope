@@ -58,3 +58,34 @@ def test_best_per_advisory_keeps_each_advisorys_first_row():
     rows = [("A", 1), ("B", 2), ("A", 3), ("C", 4), ("B", 5)]
     assert rag.best_per_advisory(rows, 10) == [("A", 1), ("B", 2), ("C", 4)]
     assert rag.best_per_advisory(rows, 2) == [("A", 1), ("B", 2)]
+
+
+def test_reranking_keeps_named_advisories_first_and_reorders_the_rest(monkeypatch):
+    from api import config
+
+    cfg = config.load(config.CONFIGS / "reranker.yaml")
+    named = Source("GHSA-aaaa-aaaa-aaaa", 1.0, "named", named=True)
+    found = [Source(f"GHSA-bbbb-bbbb-000{i}", 0.1, f"chunk {i}") for i in range(3)]
+    asked = {}
+
+    def candidates(conn, question, k, cfg):
+        asked["k"] = k
+        return [named, *found]
+
+    monkeypatch.setattr(rag, "retrieve_candidates", candidates)
+    monkeypatch.setattr(rag, "rerank", lambda q, sources, name: sources[::-1])
+    out = rag.retrieve(None, "q", 3, cfg)
+    assert asked["k"] == 20  # reranks the top 20 even when fewer are kept
+    assert [s.content for s in out] == ["named", "chunk 2", "chunk 1"]
+
+
+def test_rerank_orders_by_score_and_keeps_ties_in_retrieval_order(monkeypatch):
+    from api import rerank
+
+    class Fake:
+        def rerank(self, question, docs):
+            return [{"a": 0.1, "b": 0.9, "c": 0.1}[d] for d in docs]
+
+    monkeypatch.setattr(rerank, "model", lambda name: Fake())
+    sources = [Source(x, 0.0, x) for x in "abc"]
+    assert [s.content for s in rerank.rerank("q", sources, "m")] == ["b", "a", "c"]

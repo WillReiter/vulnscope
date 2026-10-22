@@ -19,7 +19,7 @@ BASELINE = CONFIGS / "baseline.yaml"
 OPTIONS = {
     "retrieval": ("dense", "hybrid", "hybrid-package"),
     "chunking": ("per-advisory", "per-advisory-enriched", "fixed-size"),
-    "reranker": ("none",),
+    "reranker": ("none", "BAAI/bge-reranker-base", "Xenova/ms-marco-MiniLM-L-6-v2"),
     "embedding_model": ("BAAI/bge-small-en-v1.5",),
     "llm_provider": ("ollama", "anthropic"),
     "version_checks": ("none", "computed"),
@@ -45,7 +45,9 @@ class Config:
     # Which chunks are searched: one per advisory, plain or with a metadata header; or fixed-size
     # windows of the details, each with that header.
     chunking: str
-    reranker: str  # reordering of the retrieve_k candidates before the top_k are kept
+    # Experiment 3: a cross-encoder that reorders the candidates (at least 20) before the top_k
+    # are kept; advisories named by ID stay first. "none" keeps retrieval's own order.
+    reranker: str
     embedding_model: str  # must match the model the chunks were embedded with
     llm_provider: str
     llm_model: str

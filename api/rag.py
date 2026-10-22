@@ -19,6 +19,8 @@ from psycopg import sql
 from api.checks import Facts, version_facts
 from api.config import CHUNK_TABLES, Config
 from api.embeddings import MODEL_NAME, embed_query
+from api.rerank import DEPTH as RERANK_DEPTH
+from api.rerank import rerank
 
 EFFORT = "medium"
 # Point this at another machine to generate there (e.g. a PC with a faster GPU on the LAN).
@@ -51,6 +53,7 @@ class Source:
     advisory_id: str
     score: float
     content: str
+    named: bool = False  # named by ID in the question (hybrid's exact-ID path)
 
 
 @dataclass
@@ -91,11 +94,24 @@ def client() -> anthropic.Anthropic:
 
 
 def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> list[Source]:
-    """The top k chunks for the question, by the config's retrieval mode."""
+    """The top k chunks for the question, by the config's retrieval mode and reranker."""
     if cfg.embedding_model != MODEL_NAME:
         raise ValueError(f"chunks are embedded with {MODEL_NAME}, not {cfg.embedding_model}")
-    if cfg.chunking not in CHUNK_TABLES or cfg.reranker != "none":
-        raise ValueError(f"no retriever for {cfg.chunking}/{cfg.reranker}")
+    if cfg.chunking not in CHUNK_TABLES:
+        raise ValueError(f"no retriever for {cfg.chunking}")
+    if cfg.reranker == "none":
+        return retrieve_candidates(conn, question, k, cfg)
+    # Advisories named by ID stay first; the cross-encoder orders the rest.
+    candidates = retrieve_candidates(conn, question, max(k, RERANK_DEPTH), cfg)
+    named = [s for s in candidates if s.named]
+    rest = rerank(question, [s for s in candidates if not s.named], cfg.reranker)
+    return (named + rest)[:k]
+
+
+def retrieve_candidates(
+    conn: psycopg.Connection, question: str, k: int, cfg: Config
+) -> list[Source]:
+    """The top k chunks by the config's retrieval mode alone."""
     chunks, search = CHUNK_TABLES[cfg.chunking]
     if cfg.retrieval == "dense":
         return retrieve_dense(conn, question, k, chunks)
@@ -279,7 +295,7 @@ def retrieve_hybrid(
         rows = best_per_advisory(rows, len(rows))  # each advisory's chunk nearest the question
         # Advisories named in the question first, then their duplicate records.
         rows.sort(key=lambda r: (r[0] not in ids, r[0]))
-        out = [Source(adv, 1.0, content) for adv, content in rows][:k]
+        out = [Source(adv, 1.0, content, named=True) for adv, content in rows][:k]
     taken = {s.advisory_id for s in out}
 
     dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks, only)

@@ -342,3 +342,26 @@ Written before building or measuring anything. **Run out of the outline's order,
   - **The unknown-ID block overstates.** "No advisory in the database has the ID … so there is nothing to check" led 3 of the 4 fake-CVE `requests` questions to answer "not affected" instead of declining. The block should say that the database has no record of the ID, so it can't say whether the version is affected.
   - **List answers are still shortened by the model** on 118 of 500 `package-below` items. Assembling the list in code would remove the last of the model's part in the answer; it's an answer-format change and would need the judge set's behaviour checked too.
 - **The outline's checkpoint** asks for at least five recorded experiments. So far there are 1, 2a, 2b and 5. Experiments 3 (reranker) and 4 (embedding model) are next. With recall@20 at 1.00 on the current set, their likely result is "no measurable gain", which is still a recorded result. The more useful measure for them may be latency and the `package-below` recall@5 of 0.90.
+
+## 2026-10-22 · Experiment 3 hypothesis: a cross-encoder reranker
+
+Written before building or measuring anything. Measured against experiment 5's winner, `configs/version-checks.yaml` (run `2026-10-22-64dc494-version-checks`).
+
+- **Change** (`reranker: BAAI/bge-reranker-base`; the default `none` keeps every earlier config as it was):
+  - Retrieval fetches at least 20 candidates as now. A cross-encoder (`BAAI/bge-reranker-base` through fastembed, on the Mac's CPU) scores each candidate's chunk against the question, and the candidates are reordered by that score before the top 5 are shown.
+  - **Advisories named by ID in the question stay first, unreranked.** The exact-ID path is already right on every ID slice (recall@5 1.00), and a reranker that could demote a named advisory would only add risk. The cross-encoder orders what follows them.
+  - `Xenova/ms-marco-MiniLM-L-6-v2` is measured in the retrieval preview only, as a latency and quality reference for a much smaller model. The full run uses `bge-reranker-base`.
+- **What the eval set can measure:** only 550 of 2,249 items have no advisory named by ID, so they get their top 5 chosen by the reranker: all 500 `package-below` (searched within the package) and the 50 `unanswerable`. On every other item the expected advisory is pinned first, and the reranker changes only which other advisories fill the remaining slots. The set has no free-text questions such as "prototype pollution in lodash's merge", where a reranker would usually help most. That's a limit of the set, noted here rather than fixed, since items aren't edited between experiments.
+- **Expected effect:**
+  - **`package-below` recall@5 about the same (0.90 ± 0.03), and possibly lower.** The candidates are all one package's advisories, and which ones affect versions "below X" depends on version ranges, which a cross-encoder doesn't compute. Answers depend on it even less now, since the version check shows every advisory it lists.
+  - **Recall@5 and exact unchanged on all other slices** (pinned), and judge correctness within ±0.05 from changes in the filler advisories.
+  - **`unanswerable` declines unchanged or slightly better:** more relevant neighbours could tempt the model to answer, and less relevant ones could make the decline clearer. No firm prediction.
+  - **Latency:** retrieval p50 rises from about 30 ms by several hundred ms. The cross-encoder runs over 20 chunks of up to 512 tokens on CPU. Answer p95 rises by less than 1 s.
+- **Keep if** `package-below` recall@5 improves, no slice's recall@5 or exact falls, judge correctness doesn't fall, hallucination per answered item doesn't rise, and answer p95 rises by no more than 1 s. Otherwise revert and record the negative result.
+
+## 2026-10-22 · Experiment 3 result: revert the reranker, on the retrieval preview
+
+- **Reverted without a full run, by the user's choice.** The retrieval preview showed that `bge-reranker-base` on the Mac's CPU adds about 4.7 s to retrieval p95 (27 ms → 3,961 ms at p50), against the hypothesis's budget of 1 s on the whole answer. That clause would fail whatever the answers did. The gain it would buy is `package-below` recall@5 0.904 → 0.908 and MRR 0.986 → 0.995. Every other slice is pinned at 1.00. A full run (about 3.5 h) would only have confirmed a revert. Numbers are in `results/README.md`.
+- **The smaller MiniLM-L6 isn't a rescue:** it scores the same (0.911) at about 0.8 s p95, which is close to the budget for no gain worth measuring. Switching the full run to it after seeing the preview would also have changed the hypothesis after the fact.
+- **Why it can't help on this set:** 1,699 of 2,249 items name their advisory by ID, which hybrid retrieval already pins first. The other 550 are `package-below` questions (whose ranking depends on version ranges, which code now computes) and the `unanswerable` set. A reranker's usual strength, free-text questions, isn't in the eval set.
+- **The code stays.** `reranker` accepts both models (`api/rerank.py`), named advisories stay first, and the default `none` leaves every config as it was. `configs/version-checks.yaml` remains the reference for experiment 4.

@@ -1,0 +1,11 @@
+# Experiment 3, retrieval preview only: as configs/reranker.yaml with the small MiniLM
+# cross-encoder, for a latency and quality reference.
+retrieval: hybrid-package
+chunking: fixed-size
+reranker: Xenova/ms-marco-MiniLM-L-6-v2
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20
+version_checks: computed

@@ -1,0 +1,12 @@
+# Experiment 3: a cross-encoder reorders the candidates before the top 5 are kept; advisories
+# named by ID stay first. Everything else as configs/version-checks.yaml, the reference since
+# experiment 5.
+retrieval: hybrid-package
+chunking: fixed-size
+reranker: BAAI/bge-reranker-base
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20
+version_checks: computed
