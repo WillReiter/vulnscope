@@ -152,3 +152,26 @@ CREATE INDEX IF NOT EXISTS chunk_search_fixed_tsv_idx ON chunk_search_fixed USIN
 CREATE INDEX IF NOT EXISTS affected_package_lower_idx ON affected (ecosystem, lower(package));
 CREATE INDEX IF NOT EXISTS affected_versions_package_lower_idx
     ON affected_versions (ecosystem, lower(package));
+
+-- Experiment 4: the fixed-size windows embedded with bge-m3 (1,024 dimensions), with their own
+-- full-text index, so the default model's tables stay as they were.
+CREATE TABLE IF NOT EXISTS chunks_fixed_m3 (
+    id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    advisory_id         text        NOT NULL REFERENCES advisories (id) ON DELETE CASCADE,
+    chunk_index         int         NOT NULL DEFAULT 0,
+    content             text        NOT NULL,
+    embedding_model     text        NOT NULL,
+    embedding           vector(1024) NOT NULL,
+    advisory_modified   timestamptz NOT NULL,
+    UNIQUE (advisory_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS chunks_fixed_m3_embedding_idx
+    ON chunks_fixed_m3 USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE IF NOT EXISTS chunk_search_fixed_m3 (
+    chunk_id    bigint   PRIMARY KEY REFERENCES chunks_fixed_m3 (id) ON DELETE CASCADE,
+    content_md5 text     NOT NULL,
+    tsv         tsvector NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chunk_search_fixed_m3_tsv_idx ON chunk_search_fixed_m3 USING gin (tsv);

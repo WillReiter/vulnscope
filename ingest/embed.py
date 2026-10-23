@@ -3,11 +3,13 @@
     uv run python -m ingest.embed
     uv run python -m ingest.embed --chunking per-advisory-enriched   # into `chunks_enriched`
     uv run python -m ingest.embed --chunking fixed-size              # into `chunks_fixed`
+    OLLAMA_URL=... uv run python -m ingest.embed --chunking fixed-size --model BAAI/bge-m3
 
 The enriched option adds a header of CWEs, severity and affected ranges to each chunk (Phase 3,
 experiment 2a). The fixed-size option keeps that header and splits long details into overlapping
 windows, one chunk each, every one repeating the header and summary (experiment 2b). Each option
-has its own table (api/config.py, CHUNK_TABLES).
+has its own table (api/config.py, CHUNK_TABLES), and so does each other embedding model
+(MODEL_TABLES; experiment 4, bge-m3 served by Ollama).
 
 Incremental: only advisories with no chunk, or modified since their chunk was built, are embedded.
 Withdrawn advisories are left out of the index (and their chunks removed).
@@ -23,7 +25,7 @@ import psycopg
 from pgvector.psycopg import register_vector
 from psycopg import sql
 
-from api.config import CHUNK_TABLES
+from api.config import CHUNK_TABLES, OPTIONS, chunk_tables
 from api.embeddings import MODEL_NAME, embed_documents
 from ingest.__main__ import DEFAULT_DSN
 
@@ -154,8 +156,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dsn", default=os.environ.get("DATABASE_URL", DEFAULT_DSN))
     parser.add_argument("--chunking", choices=list(CHUNK_TABLES), default="per-advisory")
+    parser.add_argument("--model", choices=OPTIONS["embedding_model"], default=MODEL_NAME)
     args = parser.parse_args()
-    table = sql.Identifier(CHUNK_TABLES[args.chunking][0])
+    tables = chunk_tables(args.chunking, args.model)
+    if tables is None:
+        parser.error(f"no {args.model} tables for {args.chunking} (api/config.py, MODEL_TABLES)")
+    table = sql.Identifier(tables[0])
     enriched = args.chunking in ("per-advisory-enriched", "fixed-size")
     window = args.chunking == "fixed-size"
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -170,7 +176,7 @@ def main() -> None:
                 " WHERE c.advisory_id = a.id AND a.withdrawn IS NOT NULL"
             ).format(table)
         ).rowcount
-        rows = conn.execute(sql.SQL(STALE).format(chunks=table), [MODEL_NAME]).fetchall()
+        rows = conn.execute(sql.SQL(STALE).format(chunks=table), [args.model]).fetchall()
         conn.commit()
         log.info("%d advisories to embed (%d withdrawn chunks removed)", len(rows), removed)
 
@@ -194,12 +200,12 @@ def main() -> None:
                 for r, texts in zip(batch, per_advisory, strict=True)
                 for i, text in enumerate(texts)
             ]
-            vectors = embed_documents([text for _, _, text in keyed])
+            vectors = embed_documents([text for _, _, text in keyed], name=args.model)
             with conn.cursor() as cur:
                 cur.executemany(
                     sql.SQL(UPSERT).format(chunks=table),
                     [
-                        (r[0], i, text, MODEL_NAME, vec, r[4])
+                        (r[0], i, text, args.model, vec, r[4])
                         for (r, i, text), vec in zip(keyed, vectors, strict=True)
                     ],
                 )
@@ -214,7 +220,7 @@ def main() -> None:
                 log.info("  %d/%d advisories embedded (%.0f/s)", done, len(rows), rate)
 
         total = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(table)).fetchone()[0]
-        log.info("%s table: %d rows", CHUNK_TABLES[args.chunking][0], total)
+        log.info("%s table: %d rows", tables[0], total)
 
 
 if __name__ == "__main__":

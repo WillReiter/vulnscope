@@ -1,0 +1,11 @@
+# Experiment 4: the fixed-size windows embedded with bge-m3 (served by Ollama; set OLLAMA_URL).
+# Everything else as configs/version-checks.yaml, the reference since experiment 5.
+retrieval: hybrid-package
+chunking: fixed-size
+reranker: none
+embedding_model: BAAI/bge-m3
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20
+version_checks: computed

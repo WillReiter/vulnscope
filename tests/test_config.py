@@ -69,3 +69,11 @@ def test_version_checks_is_optional_and_off_by_default(tmp_path):
     path.write_text(path.read_text().replace("computed", "llm"))
     with pytest.raises(ValueError, match="isn't built yet"):
         config.load(path)
+
+
+def test_another_embedding_model_needs_its_own_chunks(tmp_path):
+    with pytest.raises(ValueError, match="no BAAI/bge-m3 chunks for per-advisory"):
+        config.load(write(tmp_path, embedding_model="BAAI/bge-m3"))
+    cfg = config.load(write(tmp_path, embedding_model="BAAI/bge-m3", chunking="fixed-size"))
+    assert config.chunk_tables(cfg.chunking, cfg.embedding_model)[0] == "chunks_fixed_m3"
+    assert config.chunk_tables("fixed-size", config.DEFAULT_EMBEDDING_MODEL)[0] == "chunks_fixed"

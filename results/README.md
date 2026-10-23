@@ -8,6 +8,40 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 4: `bge-m3` embeddings · retrieval preview only (reverted)
+
+**Change:** `configs/bge-m3.yaml`, which is `version-checks` with the fixed-size windows embedded
+by `BAAI/bge-m3` (568M parameters, 1,024 dimensions) instead of `bge-small-en-v1.5` (33M, 384).
+The new embeddings go into their own tables (`chunks_fixed_m3`, `chunk_search_fixed_m3`), and
+bge-m3 is served by Ollama on the PC's GPU (see DECISIONS, "Experiment 4 hypothesis"). The
+deciding metric is `package-below` recall@5, the user's choice, since recall@20 is already 1.00
+everywhere.
+
+**No full run.** The preview fails the keep rule, so the experiment was reverted on it, by the
+user's choice. Files: `2026-10-23-b0d8061-dirty-bge-m3.retrieval.md`, and the reference rerun on
+the same code, `2026-10-23-b0d8061-dirty-version-checks.retrieval.md`. Embedding the 74,974
+windows took three attempts between 2026-10-22 18:40 and 2026-10-23 10:06 CDT. Three requests to
+the PC hung until the 600 s client timeout, and each restart resumed where the last stopped.
+
+| embedding model | `package-below` R@5 | `package-below` MRR | all R@5 | p50 ms | p95 ms |
+|---|---|---|---|---|---|
+| bge-small (reference, rerun on this code) | 0.904 | 0.986 | 0.978 | 30 | 96 |
+| bge-m3 | 0.904 | 0.991 | 0.978 | 65 | 110 |
+
+**Item by item, the models tie on `package-below`:** recall@5 is identical on 466 of 500 items,
+better with bge-m3 on 17 and worse on 17. Every other slice stays at recall@5 and recall@20 1.00
+(pinned by the exact-ID path). The reference reproduces the 2b preview's numbers exactly, so the
+refactor didn't change the default path. Cost delta $0.
+
+**Against the hypothesis:** as predicted (0.904 ± 0.03), and for the predicted reason. Within one
+package, which advisories apply below a version is decided by ranges, not by meaning, and fusion
+with full-text search fixes much of the order. Latency rose by about 35 ms at p50, close to the
+predicted LAN round trip. Some of that is the runtime (Ollama over the LAN against local ONNX),
+not the model.
+
+**Verdict: revert.** `configs/version-checks.yaml` stays the reference. The bge-m3 tables and the
+model on the PC are kept, so the result can be reproduced without re-embedding.
+
 ## Experiment 3: cross-encoder reranker · retrieval preview only (reverted)
 
 **Change:** `configs/reranker.yaml`, which is `version-checks` plus `reranker:

@@ -20,7 +20,7 @@ OPTIONS = {
     "retrieval": ("dense", "hybrid", "hybrid-package"),
     "chunking": ("per-advisory", "per-advisory-enriched", "fixed-size"),
     "reranker": ("none", "BAAI/bge-reranker-base", "Xenova/ms-marco-MiniLM-L-6-v2"),
-    "embedding_model": ("BAAI/bge-small-en-v1.5",),
+    "embedding_model": ("BAAI/bge-small-en-v1.5", "BAAI/bge-m3"),
     "llm_provider": ("ollama", "anthropic"),
     "version_checks": ("none", "computed"),
 }
@@ -32,6 +32,12 @@ CHUNK_TABLES = {
     "per-advisory-enriched": ("chunks_enriched", "chunk_search_enriched"),
     "fixed-size": ("chunks_fixed", "chunk_search_fixed"),
 }
+# Chunks embedded with a model other than the default (experiment 4), by (chunking, model): the
+# same chunks in their own tables, so the default model's stay as they were.
+MODEL_TABLES = {
+    ("fixed-size", "BAAI/bge-m3"): ("chunks_fixed_m3", "chunk_search_fixed_m3"),
+}
+DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 # The model to use when only a provider is named (the API's LLM_PROVIDER override).
 DEFAULT_MODELS = {"ollama": "qwen3:8b", "anthropic": "claude-opus-5-5"}
 
@@ -62,6 +68,14 @@ class Config:
         return asdict(self)
 
 
+def chunk_tables(chunking: str, model: str) -> tuple[str, str] | None:
+    """(embedded chunks, full-text index) for a chunking option and embedding model, or None
+    if those chunks aren't built."""
+    if model == DEFAULT_EMBEDDING_MODEL:
+        return CHUNK_TABLES.get(chunking)
+    return MODEL_TABLES.get((chunking, model))
+
+
 def load(path: str | Path = BASELINE) -> Config:
     path = Path(path)
     raw = yaml.safe_load(path.read_text()) or {}
@@ -75,6 +89,8 @@ def load(path: str | Path = BASELINE) -> Config:
     for key, allowed in OPTIONS.items():
         if raw[key] not in allowed:
             raise ValueError(f"{path}: {key} {raw[key]!r} isn't built yet; options: {allowed}")
+    if chunk_tables(raw["chunking"], raw["embedding_model"]) is None:
+        raise ValueError(f"{path}: no {raw['embedding_model']} chunks for {raw['chunking']}")
     if not 1 <= raw["top_k"] <= raw["retrieve_k"]:
         raise ValueError(f"{path}: need 1 <= top_k <= retrieve_k")
     return Config(**{"name": path.stem, **raw})

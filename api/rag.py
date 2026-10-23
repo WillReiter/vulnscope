@@ -4,7 +4,6 @@ Every stage is chosen by a Config (api/config.py, configs/*.yaml). The baseline 
 Phase 1 pipeline: the top 5 advisories by cosine similarity, answered by a local model.
 """
 
-import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -17,14 +16,12 @@ from pgvector.psycopg import register_vector
 from psycopg import sql
 
 from api.checks import Facts, version_facts
-from api.config import CHUNK_TABLES, Config
-from api.embeddings import MODEL_NAME, embed_query
+from api.config import Config, chunk_tables
+from api.embeddings import MODEL_NAME, OLLAMA_URL, embed_query
 from api.rerank import DEPTH as RERANK_DEPTH
 from api.rerank import rerank
 
 EFFORT = "medium"
-# Point this at another machine to generate there (e.g. a PC with a faster GPU on the LAN).
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 # Ollama's default context window is too small for five advisories plus the system prompt. The
 # judge needs 24k (the answer's sources plus the reference), and Ollama reloads the model, about
 # 14 s, whenever num_ctx changes between requests, so answers use the judge's size too.
@@ -95,10 +92,8 @@ def client() -> anthropic.Anthropic:
 
 def retrieve(conn: psycopg.Connection, question: str, k: int, cfg: Config) -> list[Source]:
     """The top k chunks for the question, by the config's retrieval mode and reranker."""
-    if cfg.embedding_model != MODEL_NAME:
-        raise ValueError(f"chunks are embedded with {MODEL_NAME}, not {cfg.embedding_model}")
-    if cfg.chunking not in CHUNK_TABLES:
-        raise ValueError(f"no retriever for {cfg.chunking}")
+    if chunk_tables(cfg.chunking, cfg.embedding_model) is None:
+        raise ValueError(f"no {cfg.embedding_model} chunks for {cfg.chunking}")
     if cfg.reranker == "none":
         return retrieve_candidates(conn, question, k, cfg)
     # Advisories named by ID stay first; the cross-encoder orders the rest.
@@ -112,20 +107,21 @@ def retrieve_candidates(
     conn: psycopg.Connection, question: str, k: int, cfg: Config
 ) -> list[Source]:
     """The top k chunks by the config's retrieval mode alone."""
-    chunks, search = CHUNK_TABLES[cfg.chunking]
+    chunks, search = chunk_tables(cfg.chunking, cfg.embedding_model)
+    model = cfg.embedding_model
     if cfg.retrieval == "dense":
-        return retrieve_dense(conn, question, k, chunks)
+        return retrieve_dense(conn, question, k, chunks, model=model)
     if cfg.retrieval == "hybrid":
-        return retrieve_hybrid(conn, question, k, chunks, search)
+        return retrieve_hybrid(conn, question, k, chunks, search, model=model)
     if cfg.retrieval == "hybrid-package":
         only = package_advisories(conn, question)
-        return retrieve_hybrid(conn, question, k, chunks, search, only)
+        return retrieve_hybrid(conn, question, k, chunks, search, only, model)
     raise ValueError(f"no retriever for {cfg.retrieval}")
 
 
 # Chunk tables with several chunks (windows) per advisory. Retrieval over them returns each
 # advisory once, with its best window, so searches fetch WINDOW_FETCH times as many rows.
-WINDOWED = {"chunks_fixed"}
+WINDOWED = {"chunks_fixed", "chunks_fixed_m3"}
 WINDOW_FETCH = 4
 # pgvector's HNSW search returns at most ef_search rows (default 40), whatever the LIMIT. Set on
 # every query so one search's depth can't leak into the next.
@@ -149,12 +145,13 @@ def retrieve_dense(
     k: int,
     chunks: str = "chunks",
     only: list[str] | None = None,
+    model: str = MODEL_NAME,
 ) -> list[Source]:
     """The k nearest advisories by their best chunk. With `only`, an exact search over those
     advisories' chunks instead of the approximate index."""
     register_vector(conn)
     fetch = k * WINDOW_FETCH if chunks in WINDOWED else k
-    params = {"q": embed_query(question), "model": MODEL_NAME, "k": fetch, "only": only}
+    params = {"q": embed_query(question, model), "model": model, "k": fetch, "only": only}
     if only is None:
         ef = max(HNSW_EF_SEARCH, fetch) if chunks in WINDOWED else HNSW_EF_SEARCH
         conn.execute("SELECT set_config('hnsw.ef_search', %s, false)", [str(ef)])
@@ -276,6 +273,7 @@ def retrieve_hybrid(
     chunks: str = "chunks",
     search: str = "chunk_search",
     only: list[str] | None = None,
+    model: str = MODEL_NAME,
 ) -> list[Source]:
     """Advisories named by ID in the question first (with their duplicate records), then the
     rest by reciprocal rank fusion of dense and full-text rankings. Scores are fusion scores,
@@ -290,7 +288,7 @@ def retrieve_hybrid(
         group = sorted({i for adv, aliases in hits for i in (adv, *aliases)})
         group_sql = sql.SQL(GROUP_CHUNKS_SQL).format(**tables)
         register_vector(conn)
-        params = {"ids": group, "q": embed_query(question)}
+        params = {"ids": group, "q": embed_query(question, model)}
         rows = conn.execute(group_sql, params).fetchall() if group else []
         rows = best_per_advisory(rows, len(rows))  # each advisory's chunk nearest the question
         # Advisories named in the question first, then their duplicate records.
@@ -298,7 +296,7 @@ def retrieve_hybrid(
         out = [Source(adv, 1.0, content, named=True) for adv, content in rows][:k]
     taken = {s.advisory_id for s in out}
 
-    dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks, only)
+    dense = retrieve_dense(conn, question, FUSION_DEPTH, chunks, only, model)
     query = fulltext_query(conn, question, search)
     fulltext_sql = sql.SQL(FULLTEXT_SQL).format(**tables)
     fetch = FUSION_DEPTH * WINDOW_FETCH if chunks in WINDOWED else FUSION_DEPTH
@@ -362,10 +360,10 @@ def with_checked(
     if not missing or room <= 0:
         return sources
     register_vector(conn)
-    chunks = sql.Identifier(CHUNK_TABLES[cfg.chunking][0])
+    chunks = sql.Identifier(chunk_tables(cfg.chunking, cfg.embedding_model)[0])
     rows = conn.execute(
         sql.SQL(CHECKED_CHUNKS_SQL).format(chunks=chunks),
-        {"ids": missing, "q": embed_query(question)},
+        {"ids": missing, "q": embed_query(question, cfg.embedding_model)},
     ).fetchall()
     best = dict(reversed(rows))  # the first (nearest) chunk per advisory wins
     extra = [Source(a, 0.0, best[a]) for a in missing if a in best][:room]

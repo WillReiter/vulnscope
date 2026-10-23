@@ -365,3 +365,25 @@ Written before building or measuring anything. Measured against experiment 5's w
 - **The smaller MiniLM-L6 isn't a rescue:** it scores the same (0.911) at about 0.8 s p95, which is close to the budget for no gain worth measuring. Switching the full run to it after seeing the preview would also have changed the hypothesis after the fact.
 - **Why it can't help on this set:** 1,699 of 2,249 items name their advisory by ID, which hybrid retrieval already pins first. The other 550 are `package-below` questions (whose ranking depends on version ranges, which code now computes) and the `unanswerable` set. A reranker's usual strength, free-text questions, isn't in the eval set.
 - **The code stays.** `reranker` accepts both models (`api/rerank.py`), named advisories stay first, and the default `none` leaves every config as it was. `configs/version-checks.yaml` remains the reference for experiment 4.
+
+## 2026-10-22 · Experiment 4 hypothesis: a larger embedding model (`bge-m3`)
+
+Written before building or measuring anything. Measured against `configs/version-checks.yaml` (run `2026-10-22-64dc494-version-checks`).
+
+- **Deciding metric: `package-below` recall@5, not recall@20 (the user's choice).** The outline decides this experiment on recall@20, but that is 1.00 on every slice already, so no model can improve it. `package-below` recall@5 (0.904) is the only retrieval number with room to move. The other 1,699 items have their advisory pinned by the exact-ID path, and the 50 `unanswerable` have no expected advisory.
+- **Change** (`embedding_model: BAAI/bge-m3`; the default `BAAI/bge-small-en-v1.5` keeps every earlier config as it was):
+  - `bge-m3`: 568M parameters, 1,024 dimensions and an 8,192-token context, against `bge-small`'s 33M, 384 and 512. It's a general-purpose retrieval model that needs no query instruction.
+  - **Served by Ollama on the PC's GPU** (about 40 windows/s, 60 ms per query over the LAN), since on the Mac's CPU the 71,700 windows would take 5+ hours. The reference model stays on fastembed (ONNX) on the Mac. The runtimes differ, but the comparison is between the models' rankings, and latency is reported with that caveat.
+  - The same fixed-size windows in new tables (`chunks_fixed_m3`, `chunk_search_fixed_m3`), so the reference's tables stay untouched. Everything else as `version-checks`: hybrid retrieval with the package filter, version checks, no reranker.
+- **Expected effect:**
+  - **`package-below` recall@5 0.904 ± 0.03.** Within one package the candidates are near-duplicates in topic, and which ones affect versions "below X" is decided by ranges, not meaning. Fusion with full-text search, which can match the version string, limits what the dense ranking can change. A better general model has little to work with here.
+  - **Every other slice's recall unchanged** (pinned), with small shifts in the judge slices from different filler advisories (judge correctness within ±0.05).
+  - **Latency:** retrieval p50 rises from about 30 to about 100 ms (a LAN round trip per query embedding). Answers are about the same.
+- **Keep if** `package-below` recall@5 improves by at least 0.01, no slice's recall@5 or exact falls, judge correctness doesn't fall and hallucination per answered item doesn't rise. Otherwise revert and record the negative result. As in experiments 2 and 3, the retrieval preview comes first. If it shows no gain on the deciding metric, the full run can be skipped.
+
+## 2026-10-23 · Experiment 4 result: revert `bge-m3`, on the retrieval preview
+
+- **Reverted without a full run, by the user's choice.** `package-below` recall@5 is 0.904 with both models (MRR 0.986 → 0.991), against a keep threshold of +0.01. Item by item it's a tie: identical on 466 of 500, better on 17 and worse on 17. A full run couldn't change the verdict on the deciding metric. Numbers are in `results/README.md`.
+- **The finding for the write-up:** with exact-ID pinning, the package filter and fusion with full-text search, the embedding model no longer decides anything this eval set measures. Recall@20 is 1.00 for both. The remaining `package-below` recall@5 gap is about version ranges, which experiment 5 already handles in code.
+- **Kept, by the user's choice:** the `chunks_fixed_m3` / `chunk_search_fixed_m3` tables and `bge-m3` on the PC, so the preview can be rerun without re-embedding. Also kept is the code that makes `embedding_model` a real option (`api/embeddings.py`, `chunk_tables` in `api/config.py`, `--model` on `ingest.embed` and `ingest.fts`). The default keeps every earlier config as it was.
+- **Ollama embedding requests can hang:** 3 of about 340 batch requests to the PC never returned and hit the 600 s timeout. The cause wasn't investigated. Each restart of the incremental embed resumed cleanly. A shorter timeout with a retry in `embed_ollama` would be the fix if bge-m3 were kept.
