@@ -23,7 +23,7 @@ OPTIONS = {
     "embedding_model": ("BAAI/bge-small-en-v1.5", "BAAI/bge-m3"),
     "llm_provider": ("ollama", "anthropic"),
     "version_checks": ("none", "computed"),
-    "lookup_model": ("none", "qwen3:1.7b", "qwen3:4b"),
+    "lookup_model": ("none", "qwen3:1.7b", "qwen3:4b-instruct"),
 }
 # Where each chunking option's chunks live: (embedded chunks, full-text index). Each option has
 # its own tables, so building one never touches another's and earlier configs still run as they

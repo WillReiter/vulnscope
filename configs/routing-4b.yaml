@@ -1,6 +1,6 @@
 # Experiment 6: lookups (questions with a version check, or asking one field of a named
-# advisory) answered by qwen3:4b; everything else by qwen3:8b. Otherwise as
-# configs/version-checks.yaml, the reference since experiment 5.
+# advisory) answered by qwen3:4b-instruct, the non-thinking build; everything else by qwen3:8b.
+# Otherwise as configs/version-checks.yaml, the reference since experiment 5.
 retrieval: hybrid-package
 chunking: fixed-size
 reranker: none
@@ -10,4 +10,4 @@ llm_model: qwen3:8b
 top_k: 5
 retrieve_k: 20
 version_checks: computed
-lookup_model: qwen3:4b
+lookup_model: qwen3:4b-instruct

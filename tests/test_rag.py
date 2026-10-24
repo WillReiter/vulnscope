@@ -113,7 +113,7 @@ def test_lookups_go_to_the_lookup_model_and_the_rest_to_llm_model():
     cfg = config.load(config.CONFIGS / "routing-4b.yaml")
     assert rag.answer_model("Explain CVE-2021-44228.", None, cfg) == "qwen3:8b"
     assert rag.answer_model("Is npm package x 1.0 affected?", Facts("checked", []), cfg) == (
-        "qwen3:4b"
+        "qwen3:4b-instruct"
     )
     plain = config.load(config.CONFIGS / "version-checks.yaml")
     assert rag.answer_model("What CWE is CVE-2021-44228?", None, plain) == "qwen3:8b"

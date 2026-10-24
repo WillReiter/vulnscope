@@ -414,3 +414,4 @@ Written before building or measuring anything. Measured against `configs/version
   - hallucination per answered item doesn't rise
 
   Otherwise revert, and record which slices the small model can take on its own as a lead for a narrower router.
+- **Amendment, 2026-10-23, before the 4b preview was measured:** Ollama's `qwen3:4b` tag now resolves to a thinking-only build. It ignores `think: false` and writes 1,300–1,900 tokens of reasoning, ending in `</think>`, into the answer, so each answer takes 12–17 s. The scorers and hallucination check would also read that reasoning as the answer. The preview was stopped after 63 items, before any comparison. The 4b arm is now `qwen3:4b-instruct` (the non-thinking 2507 build), which answers directly, as the hypothesis assumed. Nothing else changes. The 1.7b tag honours `think: false` and is unaffected.
