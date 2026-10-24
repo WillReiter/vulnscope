@@ -23,6 +23,7 @@ OPTIONS = {
     "embedding_model": ("BAAI/bge-small-en-v1.5", "BAAI/bge-m3"),
     "llm_provider": ("ollama", "anthropic"),
     "version_checks": ("none", "computed"),
+    "lookup_model": ("none", "qwen3:1.7b", "qwen3:4b"),
 }
 # Where each chunking option's chunks live: (embedded chunks, full-text index). Each option has
 # its own tables, so building one never touches another's and earlier configs still run as they
@@ -63,6 +64,9 @@ class Config:
     # (api/checks.py) and gives the result to the model. Optional, so earlier configs and the
     # configs saved with earlier runs load unchanged.
     version_checks: str = "none"
+    # Experiment 6: a smaller model for lookups (questions with a version check, or asking one
+    # field of a named advisory); "none" answers everything with llm_model. Same provider.
+    lookup_model: str = "none"
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -91,6 +95,8 @@ def load(path: str | Path = BASELINE) -> Config:
             raise ValueError(f"{path}: {key} {raw[key]!r} isn't built yet; options: {allowed}")
     if chunk_tables(raw["chunking"], raw["embedding_model"]) is None:
         raise ValueError(f"{path}: no {raw['embedding_model']} chunks for {raw['chunking']}")
+    if raw["lookup_model"] != "none" and raw["llm_provider"] != "ollama":
+        raise ValueError(f"{path}: lookup_model is an Ollama model; llm_provider must be ollama")
     if not 1 <= raw["top_k"] <= raw["retrieve_k"]:
         raise ValueError(f"{path}: need 1 <= top_k <= retrieve_k")
     return Config(**{"name": path.stem, **raw})

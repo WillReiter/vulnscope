@@ -1,0 +1,13 @@
+# Experiment 6: lookups (questions with a version check, or asking one field of a named
+# advisory) answered by qwen3:1.7b; everything else by qwen3:8b. Otherwise as
+# configs/version-checks.yaml, the reference since experiment 5.
+retrieval: hybrid-package
+chunking: fixed-size
+reranker: none
+embedding_model: BAAI/bge-small-en-v1.5
+llm_provider: ollama
+llm_model: qwen3:8b
+top_k: 5
+retrieve_k: 20
+version_checks: computed
+lookup_model: qwen3:1.7b

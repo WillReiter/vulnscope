@@ -437,12 +437,31 @@ def generate_ollama(prompt: str, model: str) -> Generation:
     )
 
 
-def generate(prompt: str, cfg: Config) -> Generation:
+def generate(prompt: str, cfg: Config, model: str | None = None) -> Generation:
+    model = model or cfg.llm_model
     if cfg.llm_provider == "anthropic":
-        return generate_anthropic(prompt, cfg.llm_model)
+        return generate_anthropic(prompt, model)
     if cfg.llm_provider == "ollama":
-        return generate_ollama(prompt, cfg.llm_model)
+        return generate_ollama(prompt, model)
     raise ValueError(f"unknown llm_provider {cfg.llm_provider!r}")
+
+
+# Model routing (Phase 3, experiment 6): a question that names an advisory and asks for one of
+# its fields. With a version check, code already holds the answer, so those are lookups too.
+LOOKUP_PATTERN = re.compile(r"\b(?:CWE|weakness|severity|CVSS)\b|\bwhich version\b.*\bfix", re.I)
+
+
+def is_lookup(question: str, facts: Facts | None) -> bool:
+    return facts is not None or bool(
+        ID_PATTERN.search(question) and LOOKUP_PATTERN.search(question)
+    )
+
+
+def answer_model(question: str, facts: Facts | None, cfg: Config) -> str:
+    """The model that answers: the config's lookup model for lookups, else llm_model."""
+    if cfg.lookup_model != "none" and is_lookup(question, facts):
+        return cfg.lookup_model
+    return cfg.llm_model
 
 
 def answer(
@@ -455,7 +474,7 @@ def answer(
     """Generate an answer from already-retrieved sources (the eval harness retrieves more than
     it passes on, to score recall@20) and any computed version check."""
     t0 = time.perf_counter()
-    gen = generate(build_prompt(question, sources, facts), cfg)
+    gen = generate(build_prompt(question, sources, facts), cfg, answer_model(question, facts, cfg))
     generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))

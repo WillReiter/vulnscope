@@ -387,3 +387,30 @@ Written before building or measuring anything. Measured against `configs/version
 - **The finding for the write-up:** with exact-ID pinning, the package filter and fusion with full-text search, the embedding model no longer decides anything this eval set measures. Recall@20 is 1.00 for both. The remaining `package-below` recall@5 gap is about version ranges, which experiment 5 already handles in code.
 - **Kept, by the user's choice:** the `chunks_fixed_m3` / `chunk_search_fixed_m3` tables and `bge-m3` on the PC, so the preview can be rerun without re-embedding. Also kept is the code that makes `embedding_model` a real option (`api/embeddings.py`, `chunk_tables` in `api/config.py`, `--model` on `ingest.embed` and `ingest.fts`). The default keeps every earlier config as it was.
 - **Ollama embedding requests can hang:** 3 of about 340 batch requests to the PC never returned and hit the 600 s timeout. The cause wasn't investigated. Each restart of the incremental embed resumed cleanly. A shorter timeout with a retry in `embed_ollama` would be the fix if bge-m3 were kept.
+
+## 2026-10-23 · Experiment 6 hypothesis: route simple lookups to a small model
+
+Written before building or measuring anything. Measured against `configs/version-checks.yaml` (run `2026-10-22-64dc494-version-checks`).
+
+- **Change** (`lookup_model: <model>`; the default `none` keeps every earlier config as it was):
+  - **A rule-based router picks the answer model per question.** A question is a lookup when:
+    - the pipeline computed a `<version_check>` for it (code already has the answer and the model only phrases it), or
+    - it names an advisory ID and asks for a single field: its CWE, its severity or CVSS score, or the version that fixes it.
+  - Lookups go to the small model, and everything else stays on `qwen3:8b`. The rule reads the question and the check, never the eval slice. On this set it routes all of `cwe`, `version-in`, `version-out` and `package-below` (2,000 items), the 20 "Which version of … fixes …" items in `recent`, and 8 of the 50 `unanswerable` items (4 fake-ID CWE questions and the 4 fake-CVE `requests` questions): 2,028 of 2,249 items.
+  - The judge stays on `qwen3:8b` for every item.
+- **Which small model:** `qwen3:1.7b` or `qwen3:4b`, same family and prompt as the reference. Both are previewed on the first 50 items of each routed auto slice (200 items, no judge), against the reference run's answers on the same items. The full run uses `qwen3:1.7b` if its exact score on each routed slice is within 0.02 of `qwen3:8b`'s. Otherwise it uses `qwen3:4b`.
+- **Cost:** generation is free locally, so cost is **PC generation seconds per correct answer** (the sum of generation time over the routed slices, divided by their exact-correct answers). Generation time is already recorded per item. Answer tokens are reported alongside. With a paid API the same ratio would be priced per token, but the project doesn't run one.
+- **Expected effect:**
+  - **Generation time on routed items falls by about 2× (`4b`) or 3× (`1.7b`)**, so cost per correct answer falls by at least 40%.
+  - **`version-in` and `version-out` exact stay above 0.98:** the verdict is given.
+  - **`package-below` exact falls slightly (0.76 → about 0.70):** a smaller model is likelier to shorten a long list, which is already the main failure.
+  - **`cwe` exact falls slightly (0.94 → about 0.90):** the CWE is in the advisory header, but a small model copies less reliably.
+  - **Hallucination per answered item may rise** (a small model is likelier to retype IDs), and the 4 fake-ID CWE questions may lose their declines.
+  - **Judge slices unchanged** except the few routed `recent` and `unanswerable` items.
+- **Keep if:**
+  - cost per correct answer on the routed slices falls by at least 25%
+  - no routed slice's exact falls by more than 0.02 (0.03 on `package-below`, given the predicted drop)
+  - judge correctness doesn't fall by more than 0.05
+  - hallucination per answered item doesn't rise
+
+  Otherwise revert, and record which slices the small model can take on its own as a lead for a narrower router.

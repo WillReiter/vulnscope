@@ -89,3 +89,31 @@ def test_rerank_orders_by_score_and_keeps_ties_in_retrieval_order(monkeypatch):
     monkeypatch.setattr(rerank, "model", lambda name: Fake())
     sources = [Source(x, 0.0, x) for x in "abc"]
     assert [s.content for s in rerank.rerank("q", sources, "m")] == ["b", "a", "c"]
+
+
+@pytest.mark.parametrize(
+    ("question", "lookup"),
+    [
+        ("What CWE is GHSA-jf8c-36vw-98x4?", True),
+        ("Which version of n8n fixes CVE-2026-72765?", True),
+        ("What is the CVSS score of CVE-2021-44228?", True),
+        ("What CWE is most common in npm?", False),  # no advisory named
+        ("Explain CVE-2021-44228 and how to fix it.", False),
+        ("What does CVE-2021-44228 let an attacker do?", False),
+    ],
+)
+def test_lookups_name_an_advisory_and_ask_one_field(question, lookup):
+    assert rag.is_lookup(question, None) is lookup
+
+
+def test_lookups_go_to_the_lookup_model_and_the_rest_to_llm_model():
+    from api import config
+    from api.checks import Facts
+
+    cfg = config.load(config.CONFIGS / "routing-4b.yaml")
+    assert rag.answer_model("Explain CVE-2021-44228.", None, cfg) == "qwen3:8b"
+    assert rag.answer_model("Is npm package x 1.0 affected?", Facts("checked", []), cfg) == (
+        "qwen3:4b"
+    )
+    plain = config.load(config.CONFIGS / "version-checks.yaml")
+    assert rag.answer_model("What CWE is CVE-2021-44228?", None, plain) == "qwen3:8b"
