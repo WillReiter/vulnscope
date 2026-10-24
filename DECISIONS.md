@@ -415,3 +415,15 @@ Written before building or measuring anything. Measured against `configs/version
 
   Otherwise revert, and record which slices the small model can take on its own as a lead for a narrower router.
 - **Amendment, 2026-10-23, before the 4b preview was measured:** Ollama's `qwen3:4b` tag now resolves to a thinking-only build. It ignores `think: false` and writes 1,300–1,900 tokens of reasoning, ending in `</think>`, into the answer, so each answer takes 12–17 s. The scorers and hallucination check would also read that reasoning as the answer. The preview was stopped after 63 items, before any comparison. The 4b arm is now `qwen3:4b-instruct` (the non-thinking 2507 build), which answers directly, as the hypothesis assumed. Nothing else changes. The 1.7b tag honours `think: false` and is unaffected.
+
+## 2026-10-23 · Experiment 6 result: revert routing to `qwen3:4b-instruct`
+
+- **Reverted.** In the full run (`2026-10-24-11d2d6b-routing-4b`), generation seconds per correct answer on the routed exact slices fell from 1.87 to 1.55 (−17%), short of the 25% the keep rule asks. Hallucination per answered item rose from 3 to 7 of about 2,200, including 3 real ones where the 4b model miscopied the CVE number from the question. The exact clause held (`package-below` −0.026, within its 0.03) and judge correctness rose from 4.92 to 4.94. Numbers are in `results/README.md`.
+- **Why the saving was small:** the small model is about twice as fast per token but writes 1.6 times as many tokens. On `version-out` it is slower than 8b. A lookup answer from a model that's told the verdict should be one line, and neither model is held to that.
+- **What the run found, for later:**
+  - **`cwe` is the clear case for a small model:** exact 0.94 → 0.99 at 43% lower cost per correct answer, with no new hallucinations. 8b reports only the first CWE of an advisory that lists several. A router limited to CWE lookups would likely pass every clause.
+  - **Both small models list `package-below` advisories at least as completely as 8b** (1.7b preview 0.82 against 0.70 on 50 items; 4b-instruct 0.71 against 0.66 on items with more than 5 groups). The list omissions are partly an 8b habit, not only a prompt problem.
+  - **The verdict scorer misses mixed phrasing.** The 1.7b preview's 14 "misses" were correct verdicts. A scorer that reads the first sentence's verdict before the rest would fix it. Changing it means rescoring every earlier run, so it's left as is.
+  - **The judge is inconsistent on "not affected" for an unknown CVE:** 5 in experiment 5 and 1 here (judge-219) for the same overclaim.
+- **The code stays:** `lookup_model` (default `none`) and the rule-based router (`rag.is_lookup`, `rag.answer_model`). `qwen3:1.7b`, `qwen3:4b` and `qwen3:4b-instruct` were pulled on the PC for this experiment. `qwen3:4b` (the thinking build) serves no config and can be removed.
+- **Phase 3 status:** experiments 1, 2a, 2b and 5 kept; 3, 4 and 6 reverted. The config to freeze as `v0.1` is `configs/version-checks.yaml`.

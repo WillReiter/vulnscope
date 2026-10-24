@@ -8,6 +8,81 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Experiment 6: route lookups to a small model · `2026-10-24-11d2d6b-routing-4b` (reverted)
+
+**Change:** `configs/routing-4b.yaml`, which is `version-checks` plus `lookup_model:
+qwen3:4b-instruct`. A rule-based router sends lookups to the small model: questions with a
+computed version check, or ones naming an advisory and asking for its CWE, severity or fixing
+version. That's 2,028 of 2,249 items: all of `cwe`, `version-in`, `version-out` and
+`package-below`, 20 `recent` and 8 `unanswerable`. Everything else, and the judge, stay on
+`qwen3:8b` (see DECISIONS, "Experiment 6 hypothesis" and its amendment).
+
+Generated and judged on the PC from 2026-10-23 19:29 to 21:19 CDT in one attempt, 0 errors, $0.
+It's compared against `2026-10-22-64dc494-version-checks`. **Cost** is PC generation seconds per
+correct answer over the four routed exact slices.
+
+**Model selection, on the first 50 items of each routed auto slice** (preview files
+`…-routing-1.7b-preview.md` and `…-routing-4b-preview.md`):
+
+- **`qwen3:1.7b` failed the selection rule:** `cwe` 0.98 → 0.88 and `version-out` 1.00 → 0.72.
+  All 14 `version-out` misses are correct "not affected" verdicts the scorer couldn't parse,
+  because the same answer also quotes which versions *are* affected. Its `cwe` misses are real:
+  one CWE given where several apply. It was the best of the three on `package-below` (0.82
+  against 8b's 0.70).
+- **`qwen3:4b` is now a thinking-only build** that ignores `think: false`. It was stopped after
+  63 items, before any comparison (`…-routing-4b-thinking-aborted`), and replaced by
+  `qwen3:4b-instruct`.
+- **`qwen3:4b-instruct` passed the rule:** equal or better on every slice, but only 9% cheaper
+  per correct answer. The full run went ahead by the user's choice, to measure accuracy on all
+  routed items.
+
+| slice | model | exact | F1 | halluc. | J-correct | gen s / correct | out tok |
+|---|---|---|---|---|---|---|---|
+| cwe | 4b | 0.94 → **0.99** | 0.98 → 0.99 | 0 → 0 | – | 1.80 → **1.03** | 38 → 33 |
+| version-in | 4b | 1.00 → 1.00 | – | 0 → 3 | – | 1.69 → 1.32 | 52 → 81 |
+| version-out | 4b | 1.00 → 1.00 | – | 0 → 1 | – | 1.12 → 1.22 | 53 → 108 |
+| package-below | 4b | 0.76 → 0.74 | 0.92 → 0.90 | 1 → 1 | – | 3.20 → 3.00 | 114 → 183 |
+| explain | 8b | – | – | 1 → 1 | 5.00 → 5.00 | – | 193 → 194 |
+| recent | 8b + 4b (20) | – | – | 0 → 0 | 4.88 → **4.98** | – | 141 → 150 |
+| unanswerable | 8b + 4b (8) | – | – | 1 → 1 | 4.84 → 4.76 | – | 45 → 45 |
+| **routed exact slices** | | 0.926 → 0.932 | | 1 → 5 | | **1.87 → 1.55 (−17%)** | |
+| **all** | | 0.93 → 0.93 | 0.95 → 0.95 | 3 → 7 | 4.92 → 4.94 | | |
+
+Hallucination counts are answered items flagged. Per answered item: 3 of 2,207 → 7 of 2,206.
+
+**Latency:** generation time on routed items fell (p50 1.58 → 1.17 s; p95 3.1 → 3.2 s). All-item
+answer p50 fell from 1.68 to 1.32 s, and p95 was unchanged (4.18 → 4.23 s). The run took
+1 h 50 min.
+
+**Against the hypothesis:**
+
+- **The cost saving was much smaller than predicted** (−17% against "at least 40%"). Per token
+  the 4b model is about twice as fast, but it writes 1.6 times as many tokens on routed items.
+  It quotes ranges and adds notes where 8b gives a one-line verdict. On `version-out` it ends up
+  slower than 8b.
+- **Accuracy beat the prediction.** `cwe` rose from 0.94 to 0.99 instead of falling. 8b gives
+  only the first CWE when an advisory has several (auto-0007: CWE-280, where the answer is 280,
+  502 and 755), and 4b lists them all. `package-below` fell only 0.03, against a predicted 0.06,
+  and its items with more than 5 groups improved (0.66 → 0.71).
+- **The judge slices improved slightly** (`recent` 4.88 → 4.98): the 20 routed "Which version
+  fixes …" answers list more of the fixed versions, and 5 earlier omission failures (judge-128,
+  -158, -161, -174, -184) now score 5.
+- **Hallucinations rose, as predicted:**
+  - Real (3), all the 4b model miscopying the CVE number from the question: auto-1003
+    (CVE-2026-33331 → "CVE-2026-3333"), auto-1121 and auto-1122 (CVE-2022-29623 → 29603 and
+    29673).
+  - Versions read off a stated bound (2): auto-0799 ("11.0.0" from `< 11.0.0a0`) and auto-1851
+    ("0.8.6" from `<= 0.8.6rc0`).
+  - Carried over from 8b (2): judge-096 and judge-208.
+- **judge-219 dropped from 5 to 1.** It's a fake-CVE `requests` question routed to 4b, and the
+  answer says "not affected … based on the given information". This is the overclaim experiment
+  5 noted. Here the judge penalised it, though it gave the same wording 5 in experiment 5, so the
+  judge isn't consistent on this pattern.
+
+**Verdict: revert** (see DECISIONS, "Experiment 6 result"). Cost per correct answer fell 17%,
+short of the 25% threshold, and hallucination per answered item rose from 3 to 7. The exact and
+judge clauses held. `configs/version-checks.yaml` stays the reference.
+
 ## Experiment 4: `bge-m3` embeddings · retrieval preview only (reverted)
 
 **Change:** `configs/bge-m3.yaml`, which is `version-checks` with the fixed-size windows embedded
