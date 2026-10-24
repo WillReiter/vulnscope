@@ -427,3 +427,9 @@ Written before building or measuring anything. Measured against `configs/version
   - **The judge is inconsistent on "not affected" for an unknown CVE:** 5 in experiment 5 and 1 here (judge-219) for the same overclaim.
 - **The code stays:** `lookup_model` (default `none`) and the rule-based router (`rag.is_lookup`, `rag.answer_model`). `qwen3:1.7b`, `qwen3:4b` and `qwen3:4b-instruct` were pulled on the PC for this experiment. `qwen3:4b` (the thinking build) serves no config and can be removed.
 - **Phase 3 status:** experiments 1, 2a, 2b and 5 kept; 3, 4 and 6 reverted. The config to freeze as `v0.1` is `configs/version-checks.yaml`.
+
+## 2026-10-24 · Freeze `configs/version-checks.yaml` as `v0.1`
+
+- **The frozen config is `configs/version-checks.yaml`:** hybrid retrieval with exact-ID pinning and the package filter (experiment 1), enriched fixed-size chunks (2a, 2b) and computed version checks (5), with `bge-small-en-v1.5`, no reranker and `qwen3:8b` for every answer. The commit is tagged `v0.1`; later phases change other configs, not this one.
+- **It meets the Phase 3 checkpoint against the baseline** (`2026-10-15-8c8291f`, judge numbers from `2026-10-19-1dcce31-rejudge`), on run `2026-10-22-64dc494-version-checks`: exact 0.084 → 0.926, judge correctness 2.16 → 4.92, hallucination per answered item 0.003 → 0.001, R@5 0.168 → 0.978, p50 latency 8.5 s → 1.7 s. Seven experiments are recorded (1, 2a, 2b, 3, 4, 5, 6), and each keep or revert has its one-line reason above.
+- **Known gaps carried into Phase 4:** `package-below` omissions (exact 0.76, mostly lists that stop at the advisory whose bound equals the asked version), "not affected" answers for made-up CVEs on real packages, and the verdict scorer's misreading of mixed phrasing.
