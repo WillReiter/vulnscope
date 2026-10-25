@@ -250,3 +250,10 @@ def test_one_reminder_when_the_model_answers_in_text(repo):
     result = loop.run(repo, None, chat)
     assert chat.seen[2][0][-1]["content"] == "Submit the triage with submit_triage."
     assert result.stopped == "no tool call" and result.triage is None
+
+
+def test_a_package_filter_that_matches_nothing_says_so(repo):
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    with pytest.raises(loop.ToolError, match="omit `packages`"):
+        run.osv_query(["lib-jitsi-meet"])

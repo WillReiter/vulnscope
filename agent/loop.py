@@ -24,6 +24,9 @@ from api.rag import OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, LLMUnavailableError
 
 MAX_STEPS = 30  # tool calls per run, as the outline suggests
 LIST_LIMIT = 40  # findings per tool result; the npm repos in the eval have up to 416
+# Output tokens per model turn. A runaway reply on bitwarden-web passed the 600 s request
+# timeout; a cut-off reply has no tool call, so it gets the one reminder to submit.
+MAX_OUTPUT_TOKENS = 4096
 TIERS = ("fix now", "fix soon", "probably safe")
 MANIFEST_NAMES = ("package-lock.json",)
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "site-packages", "dist", "build"}
@@ -218,6 +221,13 @@ class Run:
         if packages:
             wanted = {tools.normalize(d.ecosystem, p) for d in deps for p in packages}
             deps = [d for d in deps if tools.normalize(d.ecosystem, d.package) in wanted]
+            if not deps:
+                # On jitsi-meet the model passed the skipped (unpinned) entries here and got an
+                # empty result it took for "no findings".
+                raise ToolError(
+                    "none of these packages is a pinned dependency (skipped entries can't be"
+                    " checked); omit `packages` to query every dependency"
+                )
         known = {
             (f.ecosystem, f.package, f.version, tuple(f.advisory_ids)): fid
             for fid, f in self.findings.items()
@@ -464,7 +474,11 @@ def ollama_chat(model: str, think: bool = False) -> Chat:
                     "tools": [{"type": "function", "function": s} for s in specs],
                     "stream": False,
                     "think": think,
-                    "options": {"num_ctx": OLLAMA_NUM_CTX, "temperature": 0},
+                    "options": {
+                        "num_ctx": OLLAMA_NUM_CTX,
+                        "temperature": 0,
+                        "num_predict": MAX_OUTPUT_TOKENS,
+                    },
                     "keep_alive": OLLAMA_KEEP_ALIVE,
                 },
                 timeout=600,

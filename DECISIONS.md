@@ -466,3 +466,12 @@ Written before building or measuring anything. Measured against `configs/version
 - **Metrics:** agreement@5 (the share of the labelled top 5 a system also puts in its top 5; out of the labelled count when a repo has fewer than 5), false positives (labelled-safe package versions in its top 5), tool calls, seconds and tokens per repo.
 - **Baseline: osv-scanner 2.7.0, its package versions sorted by highest CVSS** (ties: more vulnerabilities first), as the outline says. It queries the live OSV API while the agent reads the local snapshot; on healthchecks both found the same 38 vulnerability groups.
 - **`find_manifests` also reads `.txt` files in a `requirements/` directory** (`requirements/prod.txt` in four of the repos).
+
+## 2026-10-25 · Phase 4 step 3: fixes from the first eval attempts
+
+The first two attempts at `make agent-eval` stopped early (logs `results/agent-eval-2cb80c5-aborted.log` and the first three repos of `4d05cf9`; no scores were computed or looked at, and the labels weren't involved). Fixed, all as general robustness, not tuned to a repo's answer:
+
+- **osv-scanner 2.7 can't parse three of the npm lockfiles** (NodeGoat, jitsi-meet, codimd): npm 6 writes `"resolved": false` for packages bundled inside another. It now gets a second try on a copy with those non-string fields removed (same packages), and the raw failure is recorded per repo, as a finding about the tool. It also skipped four PyPI manifests not named `requirements.txt` (it picks a parser by file name), so `.txt` files are passed as `requirements.txt:<path>`.
+- **osv-scanner resolves a requirements file's transitive dependencies against today's registry** by default (healthchecks gained `certifi 2026.7.22`, `urllib3` and `idna`, none of them pinned in 2021), so it runs with `--no-resolve` and sees what the agent sees. Its vulnerable package versions are then a subset of ours on every repo (equal on 11, 1 to 13 fewer on the others).
+- **On jitsi-meet the agent passed `osv_query` the 13 skipped git dependencies** as `packages`, got no findings and submitted an empty triage. A filter that matches no pinned dependency is now an error that says to omit `packages`.
+- **On bitwarden-web the model's last reply ran past the 600 s request timeout**, which stopped the run. Replies are capped at 4,096 tokens (a cut-off reply has no tool call and gets the one reminder), and a request error is recorded as a failed repo instead of stopping the eval.

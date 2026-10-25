@@ -57,3 +57,16 @@ def test_apply_review():
     assert agent_eval.apply_review(row, {"top": ["a", "zz"], "safe": []}, valid) == "bad labels"
     assert agent_eval.apply_review(row, {"top": ["a", "a"], "safe": []}, valid) == "bad labels"
     assert "both" in agent_eval.apply_review(row, {"top": ["a"], "safe": ["a"]}, valid)
+
+
+def test_drop_non_strings():
+    tree = {
+        "fsevents": {
+            "version": "1.2.9",
+            "resolved": "https://x",
+            "dependencies": {"abbrev": {"version": "1.1.1", "resolved": False, "integrity": False}},
+        }
+    }
+    agent_eval.drop_non_strings(tree)
+    assert tree["fsevents"]["resolved"] == "https://x"
+    assert tree["fsevents"]["dependencies"]["abbrev"] == {"version": "1.1.1"}

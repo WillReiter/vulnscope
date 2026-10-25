@@ -29,10 +29,12 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import psycopg
 
 from agent import tools
-from agent.loop import ollama_chat, run
+from agent.loop import Result, ollama_chat, run
+from api.rag import LLMUnavailableError
 from evals.agent_repos import load, repo_dir
 from evals.localpage import serve, write_jsonl
 from ingest.__main__ import DEFAULT_DSN
@@ -199,19 +201,57 @@ def first_distinct(keys: list[str], n: int = TOP) -> list[str]:
     return list(dict.fromkeys(keys))[:n]
 
 
-def osv_scanner(repo: dict, dest: Path) -> dict:
-    """osv-scanner on the repo's manifests; its package versions sorted by their highest CVSS
-    (ties: more vulnerabilities first, then name). Uses the live OSV API."""
-    args = [OSV_SCANNER, "scan", "--format", "json"]
-    for path in repo["manifests"]:
-        args += ["-L", str((repo_dir(repo) / path).resolve())]
+def drop_non_strings(tree: dict) -> None:
+    """npm 6 writes `"resolved": false` for packages bundled inside another (fsevents' in
+    jitsi-meet, dezalgo's in NodeGoat); osv-scanner 2.7 can't parse the lockfile then."""
+    for entry in tree.values():
+        for field_name in ("resolved", "integrity"):
+            if field_name in entry and not isinstance(entry[field_name], str):
+                del entry[field_name]
+        drop_non_strings(entry.get("dependencies", {}))
+
+
+def scan(paths: list[Path]) -> tuple[subprocess.CompletedProcess, float]:
+    # --no-resolve: scan only the pinned packages, as the agent does. By default it resolves a
+    # requirements file's transitive dependencies against today's registry (certifi 2026.7.22
+    # in a 2021 snapshot).
+    args = [OSV_SCANNER, "scan", "--no-resolve", "--format", "json"]
+    for path in paths:
+        # It picks a parser by file name, so requirements/prod.txt needs naming as one.
+        parse_as = "requirements.txt:" if path.suffix == ".txt" else ""
+        args += ["-L", parse_as + str(path.resolve())]
     start = time.monotonic()
     proc = subprocess.run(args, capture_output=True, text=True)
-    seconds = round(time.monotonic() - start, 1)
+    return proc, round(time.monotonic() - start, 1)
+
+
+def osv_scanner(repo: dict, dest: Path) -> dict:
+    """osv-scanner on the repo's manifests; its package versions sorted by their highest CVSS
+    (ties: more vulnerabilities first, then name). Uses the live OSV API. If it can't read a
+    lockfile, it gets a second try on a copy without the fields it chokes on (same packages),
+    and the first failure is recorded."""
+    paths = [repo_dir(repo) / p for p in repo["manifests"]]
+    proc, seconds = scan(paths)
+    out: dict = {"steps": 1}
     if proc.returncode not in (0, 1):  # 1 means vulnerabilities were found
-        # A failure is a result too (it can't read NodeGoat's lockfile): it ranks nothing.
-        error = proc.stderr.strip().splitlines()[-1][:300]
-        return {"order": [], "steps": 1, "seconds": seconds, "error": error}
+        out["raw_error"] = proc.stderr.strip().splitlines()[-1][:300]
+        fixed = []
+        for path in paths:
+            copy = dest.parent / "osv-input" / repo["name"] / path.relative_to(repo_dir(repo))
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            if path.name == "package-lock.json":
+                data = json.loads(path.read_text())
+                drop_non_strings(data.get("dependencies", {}))
+                copy.write_text(json.dumps(data))
+            else:
+                copy.write_bytes(path.read_bytes())
+            fixed.append(copy)
+        proc, retry_seconds = scan(fixed)
+        seconds += retry_seconds
+        out["steps"] = 2
+        if proc.returncode not in (0, 1):
+            error = proc.stderr.strip().splitlines()[-1][:300]
+            return {**out, "order": [], "seconds": seconds, "error": error}
     dest.write_text(proc.stdout)
     ranked = []
     for result in json.loads(proc.stdout)["results"]:
@@ -221,8 +261,8 @@ def osv_scanner(repo: dict, dest: Path) -> dict:
             k = key(pkg["ecosystem"], pkg["name"], pkg["version"])
             ranked.append((-max(cvss, default=0), -len(p.get("groups", [])), k))
     return {
+        **out,
         "order": first_distinct([k for *_, k in sorted(ranked)], 10**6),
-        "steps": 1,
         "seconds": seconds,
     }
 
@@ -313,7 +353,11 @@ def evaluate(
                     trace_file.write(json.dumps(event, default=str) + "\n")
                     trace_file.flush()
 
-                result = run(repo_dir(repo), conn, ollama_chat(model, think), trace=trace)
+                try:
+                    result = run(repo_dir(repo), conn, ollama_chat(model, think), trace=trace)
+                except (httpx.HTTPError, LLMUnavailableError) as e:
+                    # Recorded, not fatal: the repo counts as a run that ranked nothing.
+                    result = Result(None, {}, 0, 0, 0, 0.0, f"error: {type(e).__name__}")
             systems["agent"] = {
                 "order": agent_order(result),
                 "steps": result.steps,
