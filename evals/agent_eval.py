@@ -209,7 +209,9 @@ def osv_scanner(repo: dict, dest: Path) -> dict:
     proc = subprocess.run(args, capture_output=True, text=True)
     seconds = round(time.monotonic() - start, 1)
     if proc.returncode not in (0, 1):  # 1 means vulnerabilities were found
-        raise RuntimeError(f"osv-scanner failed on {repo['name']}: {proc.stderr[-500:]}")
+        # A failure is a result too (it can't read NodeGoat's lockfile): it ranks nothing.
+        error = proc.stderr.strip().splitlines()[-1][:300]
+        return {"order": [], "steps": 1, "seconds": seconds, "error": error}
     dest.write_text(proc.stdout)
     ranked = []
     for result in json.loads(proc.stdout)["results"]:
