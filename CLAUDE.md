@@ -10,6 +10,7 @@ docker compose up -d db                       # Postgres 16 + pgvector
 ollama serve                                  # local LLM; model: qwen3:8b
 uv run python -m ingest                       # load advisories (idempotent; data/ is gitignored)
 uv run python -m ingest.embed                 # embed chunks (incremental, ~1 h from scratch)
+uv run python -m ingest.threat                # CISA KEV + FIRST EPSS, for the triage agent
 uv run uvicorn api.main:app --port 8000       # POST /ask, GET /health
 make smoke                                    # smoke questions against the running API
 make eval                                     # full eval suite (CONFIG=, SETS=, LIMIT=, RESUME=; ~16 h)

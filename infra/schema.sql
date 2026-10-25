@@ -175,3 +175,34 @@ CREATE TABLE IF NOT EXISTS chunk_search_fixed_m3 (
     tsv         tsvector NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chunk_search_fixed_m3_tsv_idx ON chunk_search_fixed_m3 USING gin (tsv);
+
+-- Exploitation signals for the triage agent (Phase 4), keyed by CVE. Reloaded in full from the
+-- feeds by `uv run python -m ingest.threat`.
+-- CISA's Known Exploited Vulnerabilities catalog.
+CREATE TABLE IF NOT EXISTS kev (
+    cve_id      text PRIMARY KEY,
+    vendor      text NOT NULL,
+    product     text NOT NULL,
+    name        text NOT NULL,
+    date_added  date NOT NULL,
+    due_date    date,
+    ransomware  boolean NOT NULL,                    -- knownRansomwareCampaignUse = 'Known'
+    catalog     text NOT NULL                        -- catalogVersion of the feed it came from
+);
+
+-- FIRST's Exploit Prediction Scoring System: the chance of exploitation in the next 30 days.
+CREATE TABLE IF NOT EXISTS epss (
+    cve_id      text PRIMARY KEY,
+    score       real NOT NULL CHECK (score BETWEEN 0 AND 1),
+    percentile  real NOT NULL CHECK (percentile BETWEEN 0 AND 1),
+    score_date  date NOT NULL
+);
+
+-- The triage agent's package lookups (agent/tools.py) compare names as PEP 503 does for PyPI
+-- (case and runs of -, _ and . ignored) and case-insensitively for npm.
+CREATE INDEX IF NOT EXISTS affected_package_norm_idx ON affected (
+    (CASE ecosystem WHEN 'PyPI' THEN regexp_replace(lower(package), '[-_.]+', '-', 'g')
+     ELSE lower(package) END), ecosystem);
+CREATE INDEX IF NOT EXISTS affected_versions_package_norm_idx ON affected_versions (
+    (CASE ecosystem WHEN 'PyPI' THEN regexp_replace(lower(package), '[-_.]+', '-', 'g')
+     ELSE lower(package) END), ecosystem);
