@@ -38,9 +38,16 @@ def repo(tmp_path, monkeypatch):
     (tmp_path / "requirements.txt").write_text("Django==3.2.0\njinja2==2.10\n")
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / "package-lock.json").write_text('{"packages": {}}')
+    (tmp_path / "requirements").mkdir()
+    (tmp_path / "requirements" / "prod.txt").write_text("-r base.txt\n")
+    (tmp_path / "docs.txt").write_text("")
     (tmp_path / "node_modules" / "x").mkdir(parents=True)
     (tmp_path / "node_modules" / "x" / "requirements.txt").write_text("")
-    monkeypatch.setattr(tools, "osv_query", lambda conn, deps: list(FINDINGS))
+    monkeypatch.setattr(
+        tools,
+        "osv_query",
+        lambda conn, deps: [f for f in FINDINGS if any(d.package == f.package for d in deps)],
+    )
     monkeypatch.setattr(
         tools,
         "kev_lookup",
@@ -92,7 +99,11 @@ GOOD = [{"finding": "F1", "tier": "fix now", "reason": "In KEV, EPSS 0.736, CVSS
 
 
 def test_find_manifests_skips_installed_packages(repo):
-    assert loop.find_manifests(repo) == ["requirements.txt", "web/package-lock.json"]
+    assert loop.find_manifests(repo) == [
+        "requirements/prod.txt",
+        "requirements.txt",
+        "web/package-lock.json",
+    ]
 
 
 def test_a_full_run(repo):
@@ -117,18 +128,38 @@ def test_a_full_run(repo):
             "F1 PyPI/Django@3.2.0 (direct or transitive unknown): critical CVSS 9.8; CVE-1;"
         )
     )
-    assert kev["in_kev"] == "F1 CVE-1: in KEV since 2024-01-02"
+    assert osv["by_severity"] == {"critical": 1, "moderate": 1}
+    assert kev["in_kev"] == (
+        "F1 PyPI/Django@3.2.0 (direct or transitive unknown) CVE-1: in KEV since 2024-01-02"
+    )
     assert epss["scores"].splitlines() == [  # per finding, highest first
-        "F1 CVE-1: EPSS 0.736 (high), percentile 0.99",
-        "F2 CVE-2: EPSS 0.004 (low), percentile 0.5",
+        "F1 PyPI/Django@3.2.0 (direct or transitive unknown) CVE-1: EPSS 0.736 (high),"
+        " percentile 0.99; critical, CVSS 9.8",
+        "F2 PyPI/jinja2@2.10 (direct or transitive unknown) CVE-2: EPSS 0.004 (low),"
+        " percentile 0.5; moderate, CVSS 5.3",
     ]
+
+
+def test_long_lists_are_cut_most_severe_first(repo, monkeypatch):
+    monkeypatch.setattr(loop, "LIST_LIMIT", 1)
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    out = run.osv_query()
+    assert out["findings"].startswith("F1 PyPI/Django") and "\n" not in out["findings"]
+    assert out["not_shown"].startswith("1 less severe findings")
+    assert run.osv_query(["jinja2"])["already_returned"] == 1  # still known, not repeated
+    epss = run.epss_lookup()
+    assert epss["scores"].startswith("F1 ") and epss["not_shown"] == (
+        "1 findings with EPSS at or below 0.004"
+    )
 
 
 def test_osv_query_doesnt_repeat_findings(repo):
     run = loop.Run(repo, None)
     run.parse_manifest("requirements.txt")
     run.osv_query()
-    assert run.osv_query() == {"checked": 2, "findings": "none", "already_returned": 2}
+    again = run.osv_query()
+    assert (again["new_findings"], again["findings"], again["already_returned"]) == (0, "none", 2)
     assert list(run.findings) == ["F1", "F2"]
 
 

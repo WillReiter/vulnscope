@@ -9,3 +9,4 @@ results/*.log
 results/*.json
 results/*.jsonl
 results/agent/*.jsonl
+results/agent-eval/*/

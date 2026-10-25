@@ -11,6 +11,9 @@
 #   make rejudge RUN=<run-id> JUDGE=<label>   after a rubric change, regrade the sheet only;
 #                             then make calibrate RUN=<run-id> JUDGE=<label>
 #   make rejudge-run RUN=<run-id>   regrade a whole run's judge items with the current rubric
+#   make agent-label          hand-label the agent eval's repos (evals/data/agent_labels.jsonl)
+#   make agent-eval           osv-scanner and the triage agent on the 20 repos, then score
+#                             (RUN=<run-id> to resume or rescore)
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
@@ -19,7 +22,7 @@ CONFIG ?= configs/baseline.yaml
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval retrieval overnight smoke review sample grade calibrate rejudge rejudge-run test lint \
-	check
+	check agent-label agent-eval
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -37,6 +40,12 @@ smoke:
 
 review:
 	uv run python -m evals.review_judge
+
+agent-label:
+	uv run python -m evals.agent_eval review
+
+agent-eval:
+	uv run python -m evals.agent_eval run $(if $(RUN),--run $(RUN))
 
 sample:
 	uv run python -m evals.calibrate sample $(RUN)

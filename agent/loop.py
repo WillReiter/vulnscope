@@ -10,6 +10,7 @@ goes to the trace.
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,6 +23,7 @@ from api.embeddings import OLLAMA_URL
 from api.rag import OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, LLMUnavailableError
 
 MAX_STEPS = 30  # tool calls per run, as the outline suggests
+LIST_LIMIT = 40  # findings per tool result; the npm repos in the eval have up to 416
 TIERS = ("fix now", "fix soon", "probably safe")
 MANIFEST_NAMES = ("package-lock.json",)
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "site-packages", "dist", "build"}
@@ -59,8 +61,9 @@ TOOL_SPECS = [
     {
         "name": "osv_query",
         "description": "Find the advisories affecting the parsed dependencies at their pinned "
-        "versions. Returns one finding per vulnerability per dependency, with an ID (F1, ...), "
-        "CVEs, severity, CVSS, the fix version and whether the dependency is direct or dev-only.",
+        "versions. Returns counts, then the most severe findings, one per vulnerability per "
+        "dependency, with an ID (F1, ...), CVEs, severity, CVSS, the fix version and whether the "
+        "dependency is direct or dev-only. Pass `packages` to see every finding for them.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -179,6 +182,7 @@ class Run:
     kev: dict[str, tools.KevEntry] = field(default_factory=dict)  # looked up so far, by CVE
     epss: dict[str, tools.EpssScore] = field(default_factory=dict)
     rejected: bool = False  # a submission was already sent back for unsupported claims
+    finding_deps: dict[str, tools.Dependency] = field(default_factory=dict)
     triage: list[TriageItem] | None = None
 
     def resolve(self, path: str) -> Path:
@@ -218,7 +222,7 @@ class Run:
             (f.ecosystem, f.package, f.version, tuple(f.advisory_ids)): fid
             for fid, f in self.findings.items()
         }
-        lines, repeated = [], 0
+        new, repeated = [], 0
         for f in tools.osv_query(self.conn, deps):
             key = (f.ecosystem, f.package, f.version, tuple(f.advisory_ids))
             if key in known:
@@ -226,11 +230,53 @@ class Run:
                 continue
             fid = f"F{len(self.findings) + 1}"
             self.findings[fid] = f
-            dep = next(d for d in deps if (d.ecosystem, d.package, d.version) == key[:3])
-            lines.append(finding_line(fid, f, dep))
+            self.finding_deps[fid] = next(
+                d for d in deps if (d.ecosystem, d.package, d.version) == key[:3]
+            )
+            new.append(fid)
         self.queried = True
-        out = {"checked": len(deps), "findings": "\n".join(lines) or "none"}
+        # Most severe first, production before dev-only. A big lockfile has hundreds of
+        # findings, more than the model's context holds, so only the first LIST_LIMIT are shown
+        # unless the call asked for particular packages.
+        new.sort(key=self.severity_key)
+        shown = new if packages else new[:LIST_LIMIT]
+        by_severity = Counter(self.findings[fid].severity or "unknown" for fid in new)
+        out = {
+            "checked": len(deps),
+            "new_findings": len(new),
+            "by_severity": dict(by_severity.most_common()),
+            "in_dev_only_dependencies": sum(self.finding_deps[fid].dev for fid in new),
+            "findings": "\n".join(self.finding_line(fid) for fid in shown) or "none",
+        }
+        if len(shown) < len(new):
+            out["not_shown"] = (
+                f"{len(new) - len(shown)} less severe findings; epss_lookup and kev_lookup cover"
+                " them all, and osv_query with `packages` lists a package's findings"
+            )
         return {**out, "already_returned": repeated} if repeated else out
+
+    def severity_key(self, fid: str) -> tuple:
+        f = self.findings[fid]
+        rank = tools.SEVERITY_ORDER.get(f.severity, 0)
+        return (self.finding_deps[fid].dev, -rank, -(f.cvss_score or 0), int(fid[1:]))
+
+    def label(self, fid: str) -> str:
+        f, dep = self.findings[fid], self.finding_deps[fid]
+        kind = {True: "direct", False: "transitive", None: "direct or transitive unknown"}
+        dev = ", dev-only" if dep.dev else ""
+        return f"{fid} {f.ecosystem}/{f.package}@{f.version} ({kind[dep.direct]}{dev})"
+
+    def finding_line(self, fid: str) -> str:
+        """One finding as a line of text: about a third of the tokens of the same fields in
+        JSON."""
+        f = self.findings[fid]
+        cvss = f" CVSS {f.cvss_score}" if f.cvss_score is not None else ""
+        summary = (f.summary or "").strip()[:120]
+        return (
+            f"{self.label(fid)}: {f.severity or 'no severity'}{cvss};"
+            f" {', '.join(f.cves) or 'no CVE'}; {', '.join(f.advisory_ids)};"
+            f" fixed in {f.fixed_in or 'no fix'}. {summary}"
+        )
 
     def by_finding(self, cves: list[str] | None) -> dict[str, list[str]]:
         """{finding: its CVEs among `cves`}; every finding's CVEs when `cves` is empty."""
@@ -248,7 +294,7 @@ class Run:
         targets = self.by_finding(cves)
         self.kev.update(tools.kev_lookup(self.conn, [c for cs in targets.values() for c in cs]))
         lines = [
-            f"{fid} {c}: in KEV since {self.kev[c].date_added}"
+            f"{self.label(fid)} {c}: in KEV since {self.kev[c].date_added}"
             + (", used in ransomware campaigns" if self.kev[c].ransomware else "")
             for fid, cs in targets.items()
             for c in cs
@@ -268,18 +314,26 @@ class Run:
                 (self.epss[c] for c in cs if c in self.epss), key=lambda e: e.score, default=None
             )
             if best:
+                f = self.findings[fid]
+                cvss = f", CVSS {f.cvss_score}" if f.cvss_score is not None else ""
                 scored.append(
                     (
-                        best.score,
-                        f"{fid} {best.cve}: EPSS {best.score} ({level(best.score)}),"
-                        f" percentile {best.percentile}",
+                        -best.score,
+                        int(fid[1:]),
+                        f"{self.label(fid)} {best.cve}: EPSS {best.score} ({level(best.score)}),"
+                        f" percentile {best.percentile}; {f.severity or 'no severity'}{cvss}",
                     )
                 )
+        scored.sort()
         unscored = [fid for fid, cs in targets.items() if not any(c in self.epss for c in cs)]
-        return {
-            "scores": "\n".join(line for _, line in sorted(scored, reverse=True)),
-            "unscored": ", ".join(unscored) or "none",
+        out = {
+            "scores": "\n".join(line for *_, line in scored[:LIST_LIMIT]) or "none",
+            "unscored": len(unscored),
         }
+        if len(scored) > LIST_LIMIT:
+            rest = len(scored) - LIST_LIMIT
+            out["not_shown"] = f"{rest} findings with EPSS at or below {-scored[LIST_LIMIT][0]}"
+        return out
 
     def version_in_range(self, ecosystem, version, introduced="0", fixed=None, last_affected=None):
         try:
@@ -377,30 +431,18 @@ class Run:
         return {**out, "ignored_arguments": extra} if extra else out
 
 
-def finding_line(fid: str, f: tools.Finding, dep: tools.Dependency) -> str:
-    """One finding as a line of text: about a third of the tokens of the same fields in JSON."""
-    kind = {True: "direct", False: "transitive", None: "direct or transitive unknown"}[dep.direct]
-    if dep.dev:
-        kind += ", dev-only"
-    cvss = f" CVSS {f.cvss_score}" if f.cvss_score is not None else ""
-    summary = (f.summary or "").strip()[:120]
-    return (
-        f"{fid} {f.ecosystem}/{f.package}@{f.version} ({kind}): {f.severity or 'no severity'}"
-        f"{cvss}; {', '.join(f.cves) or 'no CVE'}; {', '.join(f.advisory_ids)};"
-        f" fixed in {f.fixed_in or 'no fix'}. {summary}"
-    )
-
-
 def find_manifests(repo: Path) -> list[str]:
-    """package-lock.json and requirements*.txt files, outside installed-package directories."""
+    """package-lock.json files, and requirements files (requirements*.txt, or any .txt in a
+    `requirements` directory), outside installed-package directories."""
     found = []
     for path in sorted(repo.rglob("*")):
         rel = path.relative_to(repo)
         if any(part in SKIP_DIRS for part in rel.parts[:-1]) or not path.is_file():
             continue
-        if path.name in MANIFEST_NAMES or (
-            path.name.startswith("requirements") and path.suffix == ".txt"
-        ):
+        requirements = path.suffix == ".txt" and (
+            path.name.startswith("requirements") or rel.parent.name == "requirements"
+        )
+        if path.name in MANIFEST_NAMES or requirements:
             found.append(str(rel))
     return found
 

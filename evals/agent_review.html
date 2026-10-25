@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent labels</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #2f5bd3; --accent-soft: #e6ecfb; --ok: #2e7d4f; --edit: #2f5bd3; --safe: #9b9a93;
+    --warn: #b3261e; --code: #f1f0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #9b9a93; --line: #34332f;
+      --accent: #7d9cf0; --accent-soft: #263257; --ok: #6cc28f; --edit: #7d9cf0; --safe: #6b6b66;
+      --warn: #f28b82; --code: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 220px 1fr; height: 100vh;
+  }
+  nav { border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 0; background: var(--panel); }
+  nav h1 { font-size: 13px; margin: 0 16px 4px; }
+  #progress { margin: 0 16px 10px; color: var(--muted); font-size: 12px; }
+  #list button {
+    display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none;
+    color: var(--text); text-align: left; padding: 3px 16px; font: 13px ui-monospace, monospace; cursor: pointer;
+  }
+  #list button:hover { background: var(--code); }
+  #list button.current { background: var(--accent-soft); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); flex: none; }
+  .dot.kept { background: var(--ok); border-color: var(--ok); }
+  .dot.edited { background: var(--edit); border-color: var(--edit); }
+  main { overflow-y: auto; padding: 20px 28px 80px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  .meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+  .meta a { color: var(--accent); }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; }
+  section > h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .help { color: var(--muted); font-size: 13px; margin: 0; }
+  ol#top { margin: 0; padding-left: 22px; min-height: 24px; }
+  ol#top li { padding: 2px 0; font-family: ui-monospace, monospace; font-size: 13px; }
+  ol#top li button { margin-left: 6px; }
+  button.small { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 4px; padding: 0 6px; font-size: 12px; cursor: pointer; }
+  button.small:disabled { opacity: .35; cursor: default; }
+  .table-wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.pkg { font-family: ui-monospace, monospace; }
+  tr.top td { background: var(--accent-soft); }
+  tr.safe td { color: var(--safe); }
+  .kev { color: var(--warn); font-weight: 600; }
+  details summary { cursor: pointer; color: var(--muted); }
+  details ul { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+  textarea { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; padding: 8px; }
+  .actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .actions button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 6px 14px; cursor: pointer; font: inherit; }
+  .actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #msg { color: var(--muted); font-size: 13px; }
+  #msg.err { color: var(--warn); }
+  .status.kept { color: var(--ok); } .status.edited { color: var(--edit); }
+  @media (max-width: 700px) { body { grid-template-columns: 1fr; } nav { display: none; } main { padding: 16px; } }
+</style>
+</head>
+<body>
+<nav>
+  <h1>Agent eval labels</h1>
+  <div id="progress"></div>
+  <div id="list"></div>
+</nav>
+<main><div class="wrap" id="view">Loading…</div></main>
+<script>
+let rows = [], cur = 0, top = [], safe = new Set();
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+
+async function load() {
+  rows = (await (await fetch("/data")).json()).rows;
+  const first = rows.findIndex(r => !r.review);
+  show(first === -1 ? 0 : first);
+}
+
+function nav() {
+  const done = rows.filter(r => r.review).length;
+  document.getElementById("progress").textContent = `${done} of ${rows.length} reviewed`;
+  document.getElementById("list").innerHTML = rows.map((r, i) =>
+    `<button class="${i === cur ? "current" : ""}" onclick="show(${i})">` +
+    `<span class="dot ${r.review ? r.review.status : ""}"></span>${esc(r.name)}</button>`).join("");
+}
+
+function show(i) {
+  cur = i;
+  const r = rows[i];
+  top = [...r.top];
+  safe = new Set(r.safe);
+  render();
+}
+
+function render() {
+  nav();
+  const r = rows[cur], repo = r.repo;
+  const byKey = Object.fromEntries(r.candidates.map(c => [c.key, c]));
+  const url = `https://github.com/${repo.repo}/tree/${repo.commit}`;
+  const status = r.review ? `<span class="status ${r.review.status}">${r.review.status}</span>` : "not reviewed";
+  document.getElementById("view").innerHTML = `
+    <h2>${esc(r.name)}</h2>
+    <div class="meta"><a href="${url}" target="_blank" rel="noopener">${esc(repo.repo)} @ ${repo.commit.slice(0, 10)}</a>
+      · ${esc(repo.date.slice(0, 10))} · ${repo.manifests.map(esc).join(", ")} · ${r.candidates.length} vulnerable package versions · ${status}</div>
+    <section>
+      <h3>Top ${Math.min(5, r.candidates.length)} priorities, in order</h3>
+      <p class="help">Prefilled from the signals (KEV, then EPSS, then CVSS, production before dev). Judge them yourself:
+        is the package used at runtime, is the vulnerable code reachable, how bad is the outcome. Mark as safe what you'd leave alone.</p>
+      <ol id="top">${top.map((k, j) => `<li>${esc(k)}
+        <button class="small" onclick="move(${j},-1)" ${j === 0 ? "disabled" : ""}>↑</button>
+        <button class="small" onclick="move(${j},1)" ${j === top.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="small" onclick="toggleTop('${esc(k)}')">remove</button></li>`).join("")}</ol>
+    </section>
+    <section>
+      <h3>Vulnerable package versions</h3>
+      <div class="table-wrap"><table>
+        <tr><th>top</th><th>safe</th><th>package</th><th>kind</th><th>n</th><th>severity</th><th>CVSS</th><th>EPSS</th><th>KEV</th><th>fix</th><th>findings</th></tr>
+        ${r.candidates.map(c => row(c)).join("")}
+      </table></div>
+    </section>
+    <section>
+      <h3>Note</h3>
+      <textarea id="note" rows="2" placeholder="Why you changed the draft, if you did">${esc(r.review?.note)}</textarea>
+      <div class="actions">
+        <button class="primary" onclick="save()">Save and next</button>
+        <button onclick="reset()">Reset to draft</button>
+        <span id="msg"></span>
+      </div>
+    </section>`;
+}
+
+function row(c) {
+  const inTop = top.includes(c.key), isSafe = safe.has(c.key);
+  const kind = (c.direct === true ? "direct" : c.direct === false ? "transitive" : "?") + (c.dev ? ", dev" : "");
+  return `<tr class="${inTop ? "top" : isSafe ? "safe" : ""}">
+    <td><button class="small" onclick="toggleTop('${esc(c.key)}')" ${!inTop && top.length >= 5 ? "disabled" : ""}>${inTop ? top.indexOf(c.key) + 1 : "+"}</button></td>
+    <td><input type="checkbox" ${isSafe ? "checked" : ""} ${inTop ? "disabled" : ""} onchange="toggleSafe('${esc(c.key)}')"></td>
+    <td class="pkg">${esc(c.package)}@${esc(c.version)}</td>
+    <td>${kind}</td>
+    <td class="num">${c.findings}</td>
+    <td>${esc(c.max_severity ?? "–")}</td>
+    <td class="num">${c.max_cvss ?? "–"}</td>
+    <td class="num" title="${esc(c.epss_cve)}">${c.max_epss ? c.max_epss.toFixed(3) : "–"}</td>
+    <td class="kev">${c.kev.length ? "KEV" : ""}</td>
+    <td>${esc(c.fixed_in ?? "none")}</td>
+    <td><details><summary>${esc((c.summaries[0] || "").slice(0, 60))}</summary><ul>${c.summaries.map(s => `<li>${esc(s)}</li>`).join("")}</ul></details></td>
+  </tr>`;
+}
+
+function toggleTop(k) {
+  if (top.includes(k)) top = top.filter(x => x !== k);
+  else if (top.length < 5) { top.push(k); safe.delete(k); }
+  render();
+}
+function toggleSafe(k) { safe.has(k) ? safe.delete(k) : safe.add(k); render(); }
+function move(j, d) { [top[j], top[j + d]] = [top[j + d], top[j]]; render(); }
+function reset() { const r = rows[cur]; top = [...r.draft.top]; safe = new Set(r.draft.safe); render(); }
+
+async function save() {
+  const r = rows[cur], note = document.getElementById("note").value;
+  const body = {name: r.name, top, safe: [...safe], note};
+  const resp = await fetch("/save", {method: "POST", body: JSON.stringify(body)});
+  const msg = document.getElementById("msg");
+  if (!resp.ok) { msg.className = "err"; msg.textContent = await resp.text(); return; }
+  const changed = JSON.stringify(top) !== JSON.stringify(r.draft.top) ||
+    JSON.stringify([...safe].sort()) !== JSON.stringify([...r.draft.safe].sort());
+  Object.assign(r, {top: [...top], safe: [...safe].sort(), review: {status: changed ? "edited" : "kept", note}});
+  const next = rows.findIndex((x, i) => i > cur && !x.review);
+  show(next === -1 ? cur : next);
+}
+
+load();
+</script>
+</body>
+</html>

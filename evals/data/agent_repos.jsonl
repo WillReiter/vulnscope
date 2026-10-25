@@ -1,0 +1,20 @@
+{"name": "nodegoat", "repo": "OWASP/NodeGoat", "commit": "719cb17b016eb70d4ea589f672137360e234bade", "date": "2021-04-05T17:20:39Z", "manifests": ["package-lock.json"]}
+{"name": "nodejs-org", "repo": "nodejs/nodejs.org", "commit": "e42d6409ca76860471cbb6a7282defee21d237d7", "date": "2021-06-29T19:31:02Z", "manifests": ["package-lock.json"]}
+{"name": "jitsi-meet", "repo": "jitsi/jitsi-meet", "commit": "2174368d23e115781118b23ed6f00ce95ab30beb", "date": "2021-06-30T12:55:49Z", "manifests": ["package-lock.json"]}
+{"name": "bitwarden-web", "repo": "bitwarden/web", "commit": "81dfcca06cbc1230ee6f809b8e84e14b30eee147", "date": "2021-06-30T03:51:53Z", "manifests": ["package-lock.json"]}
+{"name": "insomnia", "repo": "Kong/insomnia", "commit": "c79da315533881d388a4a4e5ca8956f0ec4ab0b1", "date": "2021-06-30T22:56:49Z", "manifests": ["package-lock.json"]}
+{"name": "etherpad-lite", "repo": "ether/etherpad-lite", "commit": "3d40ab7e8c8eb161e07b6ae319e34dd0e01cf5b3", "date": "2021-06-22T18:43:22Z", "manifests": ["src/package-lock.json"]}
+{"name": "uptime-kuma", "repo": "louislam/uptime-kuma", "commit": "82afddcfd60c849029c7b74e8c5125faa86d261b", "date": "2021-06-30T18:02:54Z", "manifests": ["package-lock.json"]}
+{"name": "mattermost-webapp", "repo": "mattermost/mattermost-webapp", "commit": "065a53106d244b78267b1f027cd623b854ca2c33", "date": "2021-06-30T23:14:13Z", "manifests": ["package-lock.json"]}
+{"name": "codimd", "repo": "hackmdio/codimd", "commit": "1bdedf17b69cbab2f3e31ca7e04cc2539903c459", "date": "2021-06-16T13:27:29Z", "manifests": ["package-lock.json"]}
+{"name": "parse-server", "repo": "parse-community/parse-server", "commit": "682f1bf14388e134fbd993e274f5738ec2e57e02", "date": "2021-06-30T22:29:54Z", "manifests": ["package-lock.json"]}
+{"name": "healthchecks", "repo": "healthchecks/healthchecks", "commit": "61a8a8de26cc2471025b1ca9505dab920ff047d4", "date": "2021-06-29T11:38:06Z", "manifests": ["requirements.txt"]}
+{"name": "netbox", "repo": "netbox-community/netbox", "commit": "57fc6efd4c6e5f5b9a8433980ea79611bedabbc2", "date": "2021-06-30T14:42:49Z", "manifests": ["requirements.txt"]}
+{"name": "ctfd", "repo": "CTFd/CTFd", "commit": "61507bb12a123a0ed66028550a958efd6f41b566", "date": "2021-06-26T22:04:14Z", "manifests": ["requirements.txt"]}
+{"name": "defectdojo", "repo": "DefectDojo/django-DefectDojo", "commit": "cc0626433ee13ca952859879b65430054c25fb7c", "date": "2021-06-30T18:22:11Z", "manifests": ["requirements.txt"]}
+{"name": "superset", "repo": "apache/superset", "commit": "e606477ec1ca278a94d2a35f9624463c30118279", "date": "2021-06-30T23:32:59Z", "manifests": ["requirements/base.txt"]}
+{"name": "posthog", "repo": "PostHog/posthog", "commit": "a6af217e34fee841ad40f6b1bf32757fde2af145", "date": "2021-06-30T20:52:40Z", "manifests": ["requirements.txt"]}
+{"name": "bedrock", "repo": "mozilla/bedrock", "commit": "c25b194afd9e70a091219380da0375f417650f24", "date": "2021-06-25T16:23:44Z", "manifests": ["requirements/base.txt", "requirements/prod.txt"]}
+{"name": "saleor", "repo": "saleor/saleor", "commit": "1f1fcfb993ea9ca7976f0a4cef31fd30c482c862", "date": "2021-06-30T07:36:21Z", "manifests": ["requirements.txt"]}
+{"name": "kitsune", "repo": "mozilla/kitsune", "commit": "17ca00e233caf605033e94add5530ada22ccc6b6", "date": "2021-06-21T12:08:36Z", "manifests": ["requirements/default.txt"]}
+{"name": "zulip", "repo": "zulip/zulip", "commit": "53df9a3958fdd2c13a89c08e0917be90fce93623", "date": "2021-06-30T23:58:37Z", "manifests": ["requirements/prod.txt"]}
