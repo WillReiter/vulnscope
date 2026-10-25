@@ -1,0 +1,221 @@
+import json
+
+import pytest
+
+from agent import loop, tools
+from agent.tools import EpssScore, Finding, KevEntry
+
+FINDINGS = [
+    Finding(
+        "PyPI",
+        "Django",
+        "3.2.0",
+        ["GHSA-a", "PYSEC-a"],
+        ["CVE-1"],
+        "SQL injection",
+        "critical",
+        9.8,
+        ">= 3.2, < 3.2.14",
+        "3.2.14",
+    ),
+    Finding(
+        "PyPI",
+        "jinja2",
+        "2.10",
+        ["GHSA-b"],
+        ["CVE-2"],
+        "Sandbox escape",
+        "moderate",
+        5.3,
+        "< 2.10.1",
+        "2.10.1",
+    ),
+]
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    (tmp_path / "requirements.txt").write_text("Django==3.2.0\njinja2==2.10\n")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web" / "package-lock.json").write_text('{"packages": {}}')
+    (tmp_path / "node_modules" / "x").mkdir(parents=True)
+    (tmp_path / "node_modules" / "x" / "requirements.txt").write_text("")
+    monkeypatch.setattr(tools, "osv_query", lambda conn, deps: list(FINDINGS))
+    monkeypatch.setattr(
+        tools,
+        "kev_lookup",
+        lambda conn, cves: (
+            {"CVE-1": KevEntry("CVE-1", "SQLi", "2024-01-02", None, False)}
+            if "CVE-1" in cves
+            else {}
+        ),
+    )
+    monkeypatch.setattr(
+        tools,
+        "epss_lookup",
+        lambda conn, cves: {
+            c: EpssScore(c, s, p, "2026-10-25")
+            for c, s, p in (("CVE-1", 0.736, 0.99), ("CVE-2", 0.004, 0.5))
+            if c in cves
+        },
+    )
+    return tmp_path
+
+
+def call(name, **args):
+    return {"function": {"name": name, "arguments": args}}
+
+
+def scripted(*turns):
+    """A chat function that plays back one assistant message per call, recording what it saw."""
+    seen = []
+
+    def chat(messages, specs):
+        seen.append(([m.copy() for m in messages], [s["name"] for s in specs]))
+        turn = turns[len(seen) - 1]
+        message = (
+            {"role": "assistant", "content": turn}
+            if isinstance(turn, str)
+            else {"role": "assistant", "content": "", "tool_calls": turn}
+        )
+        return {"message": message, "prompt_eval_count": 100, "eval_count": 10}
+
+    chat.seen = seen
+    return chat
+
+
+def tool_results(chat, turn):
+    return [json.loads(m["content"]) for m in chat.seen[turn][0] if m["role"] == "tool"]
+
+
+GOOD = [{"finding": "F1", "tier": "fix now", "reason": "In KEV, EPSS 0.736, CVSS 9.8."}]
+
+
+def test_find_manifests_skips_installed_packages(repo):
+    assert loop.find_manifests(repo) == ["requirements.txt", "web/package-lock.json"]
+
+
+def test_a_full_run(repo):
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt")],
+        [call("osv_query"), call("kev_lookup"), call("epss_lookup")],
+        [call("submit_triage", items=GOOD)],
+    )
+    result = loop.run(repo, None, chat)
+    assert result.stopped == "submitted" and result.steps == 5
+    assert [(t.finding, t.tier, t.ranked) for t in result.triage] == [
+        ("F1", "fix now", True),
+        ("F2", "probably safe", False),  # left out of the submission
+    ]
+    assert result.triage[0].advisory_ids == ["GHSA-a", "PYSEC-a"]
+    assert result.input_tokens == 300
+    osv, kev, epss = tool_results(chat, 2)[1:]
+    assert (
+        osv["findings"]
+        .splitlines()[0]
+        .startswith(
+            "F1 PyPI/Django@3.2.0 (direct or transitive unknown): critical CVSS 9.8; CVE-1;"
+        )
+    )
+    assert kev["in_kev"] == "F1 CVE-1: in KEV since 2024-01-02"
+    assert epss["scores"].splitlines() == [  # per finding, highest first
+        "F1 CVE-1: EPSS 0.736 (high), percentile 0.99",
+        "F2 CVE-2: EPSS 0.004 (low), percentile 0.5",
+    ]
+
+
+def test_osv_query_doesnt_repeat_findings(repo):
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    run.osv_query()
+    assert run.osv_query() == {"checked": 2, "findings": "none", "already_returned": 2}
+    assert list(run.findings) == ["F1", "F2"]
+
+
+def test_bad_calls_go_back_to_the_model(repo):
+    run = loop.Run(repo, None)
+    with pytest.raises(loop.ToolError, match="parse_manifest first"):
+        run.call("osv_query", {})
+    with pytest.raises(loop.ToolError, match="no such file"):
+        run.call("parse_manifest", {"path": "../etc/passwd"})
+    with pytest.raises(loop.ToolError, match="no tool named"):
+        run.call("rm", {})
+    with pytest.raises(loop.ToolError, match="osv_query first"):
+        run.call("submit_triage", {"items": []})
+    run.call("parse_manifest", {"path": "requirements.txt"})
+    # An argument the tool doesn't take is dropped, and the result says so.
+    assert run.call("osv_query", {"path": "requirements.txt"})["ignored_arguments"] == ["path"]
+    with pytest.raises(loop.ToolError, match="unknown finding 'F9'.*F1 listed twice"):
+        run.call(
+            "submit_triage",
+            {
+                "items": [
+                    {"finding": "F9", "tier": "fix now", "reason": ""},
+                    {"finding": "F1", "tier": "fix now", "reason": ""},
+                    {"finding": "F1", "tier": "fix soon", "reason": ""},
+                ]
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    ("fid", "reason", "problems"),
+    [
+        ("F1", "In CISA KEV, EPSS 0.74 (99th percentile 0.99), CVSS 9.8, fixed in 3.2.14.", 0),
+        ("F2", "Not in KEV; EPSS 0.004; jinja2 2.10 is fixed in 2.10.1.", 0),
+        ("F2", "Exploited in the wild.", 1),
+        ("F2", "CVSS 9.8 and EPSS 0.736.", 2),  # F1's numbers
+    ],
+)
+def test_check_reason(repo, fid, reason, problems):
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    run.osv_query()
+    run.kev_lookup()
+    run.epss_lookup()
+    assert len(run.check_reason(fid, reason)) == problems
+
+
+def test_unsupported_claims_are_sent_back_once_then_recorded(repo):
+    bad = [{"finding": "F2", "tier": "fix now", "reason": "Actively exploited."}]
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query"), call("kev_lookup")],
+        [call("submit_triage", items=bad)],
+        [call("submit_triage", items=bad)],
+    )
+    result = loop.run(repo, None, chat)
+    assert "correct these reasons" in tool_results(chat, 2)[-1]["error"]
+    assert result.stopped == "submitted"
+    assert result.triage[0].unsupported == [
+        "F2: the reason claims KEV or exploitation, but no CVE of F2 is in KEV"
+    ]
+
+
+def test_the_step_cap_leaves_only_submit(repo):
+    # EPSS is never looked up here, so the reason cites only CVSS.
+    CAPPED = [{"finding": "F1", "tier": "fix now", "reason": "CVSS 9.8."}]
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        [call("kev_lookup")],
+        [call("epss_lookup"), call("submit_triage", items=CAPPED)],
+    )
+    events = []
+    result = loop.run(repo, None, chat, max_steps=3, trace=events.append)
+    assert chat.seen[2][1] == ["submit_triage"]
+    assert chat.seen[2][0][-1]["content"].startswith("Tool limit reached")
+    # The disallowed call is refused; the submission in the same turn still counts.
+    last = [(e["name"], e["result"]) for e in events if e["event"] == "tool"][-2:]
+    assert last[0] == ("epss_lookup", {"error": "only submit_triage is allowed now"})
+    assert last[1][0] == "submit_triage" and "submitted" in last[1][1]
+    assert result.stopped == "submitted" and result.steps == 5
+
+
+def test_one_reminder_when_the_model_answers_in_text(repo):
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        "Here is the triage: ...",
+        "Done.",
+    )
+    result = loop.run(repo, None, chat)
+    assert chat.seen[2][0][-1]["content"] == "Submit the triage with submit_triage."
+    assert result.stopped == "no tool call" and result.triage is None
