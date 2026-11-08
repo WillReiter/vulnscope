@@ -8,6 +8,67 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Phase 4 agent eval, submission fix · `2026-11-08-6842988-agent` (kept)
+
+**Change:** two fixes for the 3 repos where the agent never submitted in `2026-10-25-d1057ae-agent`
+(see DECISIONS, "Agent submission fix"). Everything else is the same: repos, labels, settings and
+the PC. Run 2026-11-08 in one attempt, about 12 minutes, $0. Scores in
+`2026-11-08-6842988-agent.md`.
+
+- **v1 (`54ea3b8`):** a reply with no tool call is asked again for the submission as JSON
+  decoded against `submit_triage`'s schema. It was stopped after 11 repos with 3 failures
+  (`2026-11-08-54ea3b8-agent/results.json`): the JSON ran past the 4,096-token output cap on
+  big npm repos, and parse-server's finding IDs were mangled.
+- **v2 (`6842988`):** submissions are capped at 15 items with reasons of at most 160 characters
+  (prompt, spec and schema), a mangled ID is read by its leading `F<n>`, and the JSON ask isn't
+  repeated without a send-back in between.
+
+**Criteria, set before the run:** at least 19 of 20 repos submit, mean agreement@5 at least
+0.40, at most 13 false positives.
+
+| | target | `d1057ae` | v2 | |
+|---|---|---|---|---|
+| repos with a triage | ≥ 19 | 17 | 20 | met |
+| agreement@5 | ≥ 0.40 | 0.40 | 0.48 | met |
+| false positives | ≤ 13 | 13 | 18 | **missed** |
+| agreement, npm / PyPI | | 0.32 / 0.48 | 0.36 / 0.60 | |
+| seconds / tokens per repo | | 62 / 30.9k | 35 / 24.9k | |
+| unsupported claims | | 73 on 5 repos | 81 on 6 repos | |
+
+`osv-scanner` on the same run: 0.41, 26 false positives (0.14 npm / 0.68 PyPI). The signal sort:
+0.68, 4.
+
+**Kept despite the missed criterion** (the repo owner's call): the false-positive limit was set at
+exactly the old count, and the target isn't moved after the fact. The miss is recorded here.
+
+### Findings
+
+- **The fix works:** every repo submitted. The three that failed before now score 0.20
+  (jitsi-meet), 0.60 (netbox) and 0.40 (posthog).
+- **Per repo against `d1057ae`:** 5 better, 2 worse (bitwarden-web and bedrock, both
+  0.80 → 0.60), 13 the same. Against `osv-scanner`: 6 better, 4 worse, 10 the same.
+- **The 5 extra false positives are all npm:** codimd 3, jitsi-meet 1 (it ranked nothing
+  before), bitwarden-web 1, parse-server 1, less uptime-kuma's 1. All 18 are build tooling in
+  "fix soon" (`minimist` six times, `y18n`, `decode-uri-component`, `tar`) or frontend libraries
+  (`lodash`, `jquery`, `jquery-ui`, `@angular/common`). The prompt puts "a fix-now case in a
+  dev-only dependency" in "fix soon", and these are where that lands.
+- **The model ignores the 15-item limit in tool calls.** 9 repos submitted more, up to 40, and
+  the loop kept the first 15. Only the schema-constrained retry is held to it.
+- **The JSON retry was needed on only 2 repos** (uptime-kuma, netbox). Most of the gain came
+  from shorter submissions and lenient IDs, which also halved output tokens (3,580 → 1,956).
+- **Unsupported claims rose to 81.** Three repos (saleor 21, zulip 16, jitsi-meet 14) kept
+  theirs after the one send-back.
+- **Noise:** with 20 repos, both +0.08 agreement and +5 false positives are within what a rerun
+  can move. Ollama isn't fully deterministic at temperature 0.
+- **Test-set caveat:** both fixes came from the eval repos' traces. They target failure modes
+  (unparseable or overlong submissions, mangled IDs), not answers, and no scores or labels were
+  looked at while making them.
+
+### Next
+
+- The false positives: dev-only and frontend dependencies in "fix soon". A change to the tier
+  rules is its own before/after against this run.
+
 ## Phase 4 agent eval · `2026-10-25-d1057ae-agent`
 
 **Setup:** the triage agent (`qwen3:8b` on the PC, thinking off, temperature 0, at most 30 tool
