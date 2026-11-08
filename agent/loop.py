@@ -28,6 +28,11 @@ LIST_LIMIT = 40  # findings per tool result; the npm repos in the eval have up t
 # Output tokens per model turn. A runaway reply on bitwarden-web passed the 600 s request
 # timeout; a cut-off reply has no tool call, so it gets the one reminder to submit.
 MAX_OUTPUT_TOKENS = 4096
+# A submission's size. With 200 findings the model listed 40 or more, with long reasons, and
+# the call ran past MAX_OUTPUT_TOKENS (bitwarden-web, jitsi-meet). Only the first five are
+# scored, and a triage of 40 "fix soon" findings isn't one.
+MAX_ITEMS = 15
+REASON_CHARS = 160
 TIERS = ("fix now", "fix soon", "probably safe")
 MANIFEST_NAMES = ("package-lock.json",)
 SKIP_DIRS = {"node_modules", ".git", ".venv", "venv", "site-packages", "dist", "build"}
@@ -43,8 +48,9 @@ in a dev-only dependency.
 
 Steps: call parse_manifest on each manifest, then osv_query once, then kev_lookup and \
 epss_lookup with no arguments (they cover every finding's CVEs). Then call submit_triage once \
-with the "fix now" and "fix soon" findings, most urgent first, each with a one-sentence reason. \
-Findings you leave out are recorded as "probably safe", so list only the ones that need action.
+with at most 15 of the "fix now" and "fix soon" findings, most urgent first, each with a short \
+one-sentence reason. Findings you leave out are recorded as "probably safe", so list only the \
+ones that need action.
 
 Base every reason on tool results only: severity, CVSS, KEV, EPSS, whether the dependency is \
 direct, transitive or dev-only, and the fix version. Refer to findings by the IDs osv_query \
@@ -117,7 +123,8 @@ TOOL_SPECS = [
     {
         "name": "submit_triage",
         "description": "Submit the triage. Call once, at the end, with the findings that "
-        "need action, most urgent first. Findings left out are recorded as probably safe.",
+        f"need action, at most {MAX_ITEMS}, most urgent first. Findings left out are recorded as "
+        "probably safe.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -128,10 +135,11 @@ TOOL_SPECS = [
                         "properties": {
                             "finding": {"type": "string", "description": "A finding ID, e.g. F3"},
                             "tier": {"type": "string", "enum": list(TIERS[:2])},
-                            "reason": {"type": "string"},
+                            "reason": {"type": "string", "maxLength": REASON_CHARS},
                         },
                         "required": ["finding", "tier", "reason"],
                     },
+                    "maxItems": MAX_ITEMS,
                     "description": "Most urgent first",
                 }
             },
@@ -142,10 +150,11 @@ TOOL_SPECS = [
 SUBMIT_ONLY = [s for s in TOOL_SPECS if s["name"] == "submit_triage"]
 # A long submit_triage call sometimes can't be parsed by Ollama (posthog's lacked its closing
 # brace), which returns it as an empty reply. Asked again with Ollama's structured output, the
-# reply is decoded against this schema, so it is valid JSON.
+# reply is decoded against this schema (item count and reason length included), so it is valid
+# JSON that fits in MAX_OUTPUT_TOKENS.
 SUBMIT_SCHEMA = SUBMIT_ONLY[0]["parameters"]
 SUBMIT_AS_JSON = "Your reply had no tool call. Give the submit_triage arguments as JSON."
-JSON_ASKS = 2  # a first submission can be sent back once, so up to two
+FINDING_ID = re.compile(r"F\d+")
 
 
 # A reason that says a finding is exploited or in KEV, unless the claim is negated.
@@ -362,9 +371,15 @@ class Run:
     def submit_triage(self, items: list[dict]) -> dict:
         if not self.queried:
             raise ToolError("not submitted: run osv_query first")
+        # A tool call isn't held to the schema's limits: keep the first MAX_ITEMS, most urgent.
+        cut = max(0, len(items) - MAX_ITEMS)
         triage, errors = [], []
-        for item in items:
+        for item in items[:MAX_ITEMS]:
             fid, tier = item.get("finding"), item.get("tier")
+            # On parse-server the model wrote "F108 npm/json-schema@0.2.3" as the ID, and
+            # resubmitted it three times; the ID is the leading F<n>.
+            if isinstance(fid, str) and (m := FINDING_ID.match(fid.strip())):
+                fid = m.group()
             if fid not in self.findings:
                 errors.append(f"unknown finding {fid!r}")
             elif any(t.finding == fid for t in triage):
@@ -389,7 +404,8 @@ class Run:
         placed = {t.finding for t in triage}
         rest = [fid for fid in self.findings if fid not in placed]
         self.triage = triage + [self.item(fid, "probably safe", "", ranked=False) for fid in rest]
-        return {"submitted": len(triage), "recorded_as_probably_safe": len(rest)}
+        out = {"submitted": len(triage), "recorded_as_probably_safe": len(rest)}
+        return {**out, "items_over_the_limit": cut} if cut else out
 
     def check_reason(self, fid: str, reason: str) -> list[str]:
         """Claims in a reason that the tool results don't support: KEV or exploitation for a
@@ -535,7 +551,9 @@ def run(
     start = time.monotonic()
     stopped = "no tool call"
     nudged = False
-    json_asks = 0
+    # One JSON ask, and one more after a submission is sent back: asked twice in a row, the
+    # model gives the same reply at temperature 0.
+    json_ok = True
     as_json = False  # this turn asks for the submission as schema-constrained JSON
     while True:
         capped = steps >= max_steps
@@ -573,8 +591,8 @@ def run(
         messages.append(message)
         calls = message.get("tool_calls") or []
         if not calls:
-            if state.queried and json_asks < JSON_ASKS:
-                json_asks += 1
+            if state.queried and json_ok:
+                json_ok = False
                 as_json = True
                 messages.append({"role": "user", "content": SUBMIT_AS_JSON})
                 continue
@@ -593,6 +611,8 @@ def run(
                 out = state.call(name, args)
             except ToolError as e:
                 out = {"error": str(e)}
+            if name == "submit_triage":
+                json_ok = True
             trace({"event": "tool", "step": steps, "name": name, "args": args, "result": out})
             messages.append({"role": "tool", "tool_name": name, "content": json.dumps(out)})
         if state.triage is not None:

@@ -271,18 +271,54 @@ def test_an_empty_reply_after_the_findings_is_asked_again_as_json(repo):
     ]
 
 
-def test_json_asks_are_capped(repo):
+def test_a_second_json_ask_only_after_a_submission_is_sent_back(repo):
     chat = scripted(
         [call("parse_manifest", path="requirements.txt"), call("osv_query")],
         "",
-        '{"items": [',  # cut off
-        "not JSON",
-        "",  # then the one reminder, as before
+        '{"items": [',  # cut off: asking the same again would give the same reply
+        "",  # so the one reminder, as before
     )
     result = loop.run(repo, None, chat)
-    assert [schema is not None for *_, schema in chat.seen] == [False, False, True, True, False]
-    assert chat.seen[4][0][-1]["content"] == "Submit the triage with submit_triage."
+    assert [schema is not None for *_, schema in chat.seen] == [False, False, True, False]
+    assert chat.seen[3][0][-1]["content"] == "Submit the triage with submit_triage."
     assert result.stopped == "no tool call"
+
+    bad = {"items": [{"finding": "F2", "tier": "fix now", "reason": "Actively exploited."}]}
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        "",
+        bad,  # sent back for the unsupported claim
+        "",
+        bad,  # accepted the second time, with the claim recorded
+    )
+    result = loop.run(repo, None, chat)
+    assert [schema is not None for *_, schema in chat.seen] == [False, False, True, False, True]
+    assert result.stopped == "submitted" and result.triage[0].unsupported
+
+
+def test_submissions_are_cut_to_the_limit_and_ids_read_leniently(repo, monkeypatch):
+    monkeypatch.setattr(loop, "MAX_ITEMS", 1)
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    run.osv_query()
+    out = run.submit_triage(
+        [
+            {"finding": "F2 PyPI/jinja2@2.10", "tier": "fix soon", "reason": "CVSS 5.3."},
+            {"finding": "F1", "tier": "fix now", "reason": "CVSS 9.8."},
+        ]
+    )
+    assert out == {"submitted": 1, "recorded_as_probably_safe": 1, "items_over_the_limit": 1}
+    assert [(t.finding, t.tier, t.ranked) for t in run.triage] == [
+        ("F2", "fix soon", True),
+        ("F1", "probably safe", False),
+    ]
+
+
+def test_the_schema_bounds_a_submission():
+    items = loop.SUBMIT_SCHEMA["properties"]["items"]
+    assert items["maxItems"] == loop.MAX_ITEMS == 15
+    assert items["items"]["properties"]["reason"]["maxLength"] == loop.REASON_CHARS
+    assert f"at most {loop.MAX_ITEMS} of" in loop.SYSTEM_PROMPT
 
 
 def test_a_package_filter_that_matches_nothing_says_so(repo):
