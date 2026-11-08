@@ -77,7 +77,7 @@
 </nav>
 <main><div class="wrap" id="view">Loading…</div></main>
 <script>
-let rows = [], cur = 0, top = [], safe = new Set();
+let rows = [], cur = 0, picks = [], safe = new Set();
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 async function load() {
@@ -97,7 +97,7 @@ function nav() {
 function show(i) {
   cur = i;
   const r = rows[i];
-  top = [...r.top];
+  picks = [...r.top];
   safe = new Set(r.safe);
   render();
 }
@@ -116,9 +116,9 @@ function render() {
       <h3>Top ${Math.min(5, r.candidates.length)} priorities, in order</h3>
       <p class="help">Prefilled from the signals (KEV, then EPSS, then CVSS, production before dev). Judge them yourself:
         is the package used at runtime, is the vulnerable code reachable, how bad is the outcome. Mark as safe what you'd leave alone.</p>
-      <ol id="top">${top.map((k, j) => `<li>${esc(k)}
+      <ol id="top">${picks.map((k, j) => `<li>${esc(k)}
         <button class="small" onclick="move(${j},-1)" ${j === 0 ? "disabled" : ""}>↑</button>
-        <button class="small" onclick="move(${j},1)" ${j === top.length - 1 ? "disabled" : ""}>↓</button>
+        <button class="small" onclick="move(${j},1)" ${j === picks.length - 1 ? "disabled" : ""}>↓</button>
         <button class="small" onclick="toggleTop('${esc(k)}')">remove</button></li>`).join("")}</ol>
     </section>
     <section>
@@ -140,10 +140,10 @@ function render() {
 }
 
 function row(c) {
-  const inTop = top.includes(c.key), isSafe = safe.has(c.key);
+  const inTop = picks.includes(c.key), isSafe = safe.has(c.key);
   const kind = (c.direct === true ? "direct" : c.direct === false ? "transitive" : "?") + (c.dev ? ", dev" : "");
   return `<tr class="${inTop ? "top" : isSafe ? "safe" : ""}">
-    <td><button class="small" onclick="toggleTop('${esc(c.key)}')" ${!inTop && top.length >= 5 ? "disabled" : ""}>${inTop ? top.indexOf(c.key) + 1 : "+"}</button></td>
+    <td><button class="small" onclick="toggleTop('${esc(c.key)}')" ${!inTop && picks.length >= 5 ? "disabled" : ""}>${inTop ? picks.indexOf(c.key) + 1 : "+"}</button></td>
     <td><input type="checkbox" ${isSafe ? "checked" : ""} ${inTop ? "disabled" : ""} onchange="toggleSafe('${esc(c.key)}')"></td>
     <td class="pkg">${esc(c.package)}@${esc(c.version)}</td>
     <td>${kind}</td>
@@ -158,23 +158,23 @@ function row(c) {
 }
 
 function toggleTop(k) {
-  if (top.includes(k)) top = top.filter(x => x !== k);
-  else if (top.length < 5) { top.push(k); safe.delete(k); }
+  if (picks.includes(k)) picks = picks.filter(x => x !== k);
+  else if (picks.length < 5) { picks.push(k); safe.delete(k); }
   render();
 }
 function toggleSafe(k) { safe.has(k) ? safe.delete(k) : safe.add(k); render(); }
-function move(j, d) { [top[j], top[j + d]] = [top[j + d], top[j]]; render(); }
-function reset() { const r = rows[cur]; top = [...r.draft.top]; safe = new Set(r.draft.safe); render(); }
+function move(j, d) { [picks[j], picks[j + d]] = [picks[j + d], picks[j]]; render(); }
+function reset() { const r = rows[cur]; picks = [...r.draft.top]; safe = new Set(r.draft.safe); render(); }
 
 async function save() {
   const r = rows[cur], note = document.getElementById("note").value;
-  const body = {name: r.name, top, safe: [...safe], note};
+  const body = {name: r.name, top: picks, safe: [...safe], note};
   const resp = await fetch("/save", {method: "POST", body: JSON.stringify(body)});
   const msg = document.getElementById("msg");
   if (!resp.ok) { msg.className = "err"; msg.textContent = await resp.text(); return; }
-  const changed = JSON.stringify(top) !== JSON.stringify(r.draft.top) ||
+  const changed = JSON.stringify(picks) !== JSON.stringify(r.draft.top) ||
     JSON.stringify([...safe].sort()) !== JSON.stringify([...r.draft.safe].sort());
-  Object.assign(r, {top: [...top], safe: [...safe].sort(), review: {status: changed ? "edited" : "kept", note}});
+  Object.assign(r, {top: [...picks], safe: [...safe].sort(), review: {status: changed ? "edited" : "kept", note}});
   const next = rows.findIndex((x, i) => i > cur && !x.review);
   show(next === -1 ? cur : next);
 }

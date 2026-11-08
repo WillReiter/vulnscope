@@ -475,3 +475,12 @@ The first two attempts at `make agent-eval` stopped early (logs `results/agent-e
 - **osv-scanner resolves a requirements file's transitive dependencies against today's registry** by default (healthchecks gained `certifi 2026.7.22`, `urllib3` and `idna`, none of them pinned in 2021), so it runs with `--no-resolve` and sees what the agent sees. Its vulnerable package versions are then a subset of ours on every repo (equal on 11, 1 to 13 fewer on the others).
 - **On jitsi-meet the agent passed `osv_query` the 13 skipped git dependencies** as `packages`, got no findings and submitted an empty triage. A filter that matches no pinned dependency is now an error that says to omit `packages`.
 - **On bitwarden-web the model's last reply ran past the 600 s request timeout**, which stopped the run. Replies are capped at 4,096 tokens (a cut-off reply has no tool call and gets the one reminder), and a request error is recorded as a failed repo instead of stopping the eval.
+
+## 2026-11-08 · Phase 4 step 3: agent eval result
+
+- **The labels are final** (`evals/data/agent_labels.jsonl`, reviewed by the repo owner: 18 of 20 edited from the draft). From now on they are the test set: no agent change is tuned on their answers, and changes are compared as before/after runs.
+- **Result** (`results/README.md`, "Phase 4 agent eval"): the agent ties osv-scanner on agreement@5 (0.40 vs 0.41) with half the false positives (13 vs 26). It is ahead on npm (0.32 vs 0.14) and behind on PyPI (0.48 vs 0.68), mostly through 3 runs that never submitted and very short rankings.
+- **The signal sort the drafts were built from is now a reference system** in the score table (0.68, 4 false positives). It is biased upwards, because the labels were edited from it, but it beats both systems without any model calls, so an agent change has to be measured against it as well as against osv-scanner.
+- **`results.json` for each agent-eval run is committed** (48 KB): the scores can be recomputed from it with `uv run python -m evals.agent_eval score --run <id>`. Traces and osv-scanner output stay gitignored, like other raw results.
+- **Next:** fix the replies that end a run with no tool call (3 of 20 repos), as a before/after against `2026-10-25-d1057ae-agent`.
+

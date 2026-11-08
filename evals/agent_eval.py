@@ -309,8 +309,15 @@ def summarize(run_id: str, results: dict[str, dict], labels: dict[str, dict]) ->
             tokens = f"{r['input_tokens']} / {r['output_tokens']}" if "input_tokens" in r else "–"
             lines.append(
                 f"| {name} | {system} | {agreement} | {len(s['false_positives'])} | {r['steps']}"
-                f" | {r['seconds']} | {tokens} |"
+                f" | {r['seconds']:.1f} | {tokens} |"
             )
+    # The draft labels' own top 5, as a reference: the KEV/EPSS/CVSS sort the review started
+    # from. It is biased upwards, since the labels were edited from it.
+    for name in results:
+        s = score_repo(labels[name]["draft"]["top"], labels[name])
+        totals.setdefault("draft (signal sort)", []).append(
+            (s["agreement"], len(s["false_positives"]), 0, 0.0)
+        )
     lines += [
         "",
         "| system | repos | mean agreement@5 | false positives | mean steps | mean s |",

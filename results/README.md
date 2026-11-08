@@ -8,6 +8,71 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Phase 4 agent eval · `2026-10-25-d1057ae-agent`
+
+**Setup:** the triage agent (`qwen3:8b` on the PC, thinking off, temperature 0, at most 30 tool
+calls) and the baseline, osv-scanner 2.7.0 sorted by highest CVSS, each run on the 20 pinned
+repos in `evals/data/agent_repos.jsonl`. Scored against the hand-reviewed labels in
+`evals/data/agent_labels.jsonl` (see DECISIONS, "Phase 4 step 3: the agent eval's design").
+Run on 2026-10-25 in one attempt, $0. Scores in `2026-10-25-d1057ae-agent.md`, per-repo results in
+`2026-10-25-d1057ae-agent/results.json`; traces and osv-scanner output stay local.
+
+**Labels:** reviewed by the repo owner. 18 of 20 repos were edited from the draft and 2 kept
+(healthchecks, which has only 2 vulnerable package versions, and defectdojo). On average 68% of
+the draft's top 5 stayed in the labelled top 5.
+
+| system | agreement@5 | false positives | tool calls | seconds | agreement, npm / PyPI |
+|---|---|---|---|---|---|
+| osv-scanner, CVSS sort | 0.41 | 26 | 1.1 | 1.9 | 0.14 / 0.68 |
+| agent | 0.40 | 13 | 5.6 | 61.8 | 0.32 / 0.48 |
+| agent, the 17 repos it submitted on | 0.47 | 13 | | | 0.36 / 0.60 |
+| draft labels' signal sort (reference) | 0.68 | 4 | | | 0.60 / 0.76 |
+
+Agreement@5 is the mean over repos of the share of the labelled top 5 a system also puts in its
+top 5. False positives are labelled-safe package versions in a top 5, summed over repos. The
+agent used about 27k input and 3.6k output tokens per repo.
+
+### Findings
+
+- **Overall, the agent ties the baseline on agreement (0.40 vs 0.41) with half the false
+  positives (13 vs 26).** Per repo, the agent is better on 4, osv-scanner on 4, and 12 tie.
+  With 20 repos, a 0.01 gap means nothing.
+- **The two systems fail in opposite ecosystems.**
+  - **npm:** the agent is ahead, 0.32 vs 0.14. osv-scanner's CVSS sort fills the top 5 of
+    large npm trees with build tooling: `minimist`, `loader-utils`, `handlebars`, `webpack`.
+    That's 26 false positives, all on npm. The agent's tool output lists production
+    dependencies first, which helps.
+  - **PyPI:** osv-scanner is ahead, 0.68 vs 0.48. These repos have few vulnerable packages,
+    so a CVSS sort does well. The agent lost most of its points here to failures rather than
+    bad judgment: two of its three non-submissions (netbox and posthog, where osv-scanner
+    scored 1.00 and 0.60) and thin rankings (zulip: 1 package version ranked, 0.20).
+- **Neither system beats the signal sort the draft labels were built from** (0.68, 4 false
+  positives). That number is biased upwards, because the labels were edited from that draft.
+  Even so, it is a deterministic sort with no model calls.
+  - **The agent follows those signals only partly:** on the 17 repos it submitted on, its top
+    5 shares 2.5 package versions with the draft's.
+  - **On those same repos it scores lower than the draft (0.47 vs 0.67).**
+  - **What this means for later changes:** the signal sort is the baseline to beat, alongside
+    osv-scanner.
+- **The agent didn't submit on 3 of 20 repos** (jitsi-meet, netbox, posthog). Each run ended
+  with two replies of 1,265 to 4,096 output tokens that held neither text nor a tool call. This
+  matches trial run 2: most likely a `submit_triage` call that Ollama couldn't parse. The one
+  reminder didn't recover any of them, so they score 0.
+- **73 unsupported claims, on 5 repos, stayed in the triage after the one send-back** (the
+  hallucination count): etherpad-lite 28, parse-server 19, defectdojo 13, bedrock 11,
+  NodeGoat 2.
+- **osv-scanner couldn't read 3 of the npm lockfiles** (NodeGoat, jitsi-meet, codimd) until it
+  was retried on a copy without npm 6's `"resolved": false` fields. Its scores above are from
+  the retry.
+
+### Next
+
+- Fix the empty replies at submission, and rerun as a before/after against this run.
+- Add the signal sort as a scored system in `make agent-eval`, so it doesn't depend on the
+  labels' draft.
+- Keep these labels fixed from now on: they are the test set, and the agent isn't tuned on
+  their answers.
+
 ## Experiment 6: route lookups to a small model · `2026-10-24-11d2d6b-routing-4b` (reverted)
 
 **Change:** `configs/routing-4b.yaml`, which is `version-checks` plus `lookup_model:
