@@ -8,6 +8,47 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Phase 4 agent eval, tier rules · `2026-11-08-d9f6063-agent` (kept)
+
+**Change:** dev-only dependencies are "probably safe" whatever their KEV, EPSS or severity: the
+prompt's "fix now" and "fix soon" require a production dependency, and `submit_triage` leaves
+out dev-only findings it is given (see DECISIONS, "Agent tier rules"). Everything else as in
+`2026-11-08-6842988-agent`. Run 2026-11-08 in one attempt, about 12 minutes, $0.
+
+**Criteria, set before the run:** all 20 repos submit, at most 13 false positives, agreement@5 at
+least 0.48. All met.
+
+| | target | v2 (`6842988`) | tier rules | |
+|---|---|---|---|---|
+| repos with a triage | 20 | 20 | 20 | met |
+| false positives | ≤ 13 | 18 | **8** | met |
+| agreement@5 | ≥ 0.48 | 0.48 | 0.49 | met |
+| agreement, npm / PyPI | | 0.36 / 0.60 | 0.42 / 0.56 | |
+| unsupported claims | | 81 | 60 | |
+| seconds per repo | | 35 | 35 | |
+
+`osv-scanner`: 0.41 and 26 false positives. Signal sort: 0.68 and 4.
+
+### Findings
+
+- **False positives fell from 18 to 8, all on npm.** 13 went away (`lodash` ×3, `minimist` ×3,
+  `decode-uri-component` ×2, `tar`, `qs`, `jquery`, `jquery-ui`, `@angular/common`) and 3 new
+  ones appeared (`@angular/compiler`, `minimist@1.2.5`, `express`). Some of those removed are
+  frontend libraries, which the rule wasn't aimed at: these apps declare them as
+  devDependencies because a bundler ships them.
+- **`submit_triage` left out dev-only findings on 6 npm repos** (40 in all, 11 on NodeGoat), so
+  the model kept submitting them despite the prompt. The code check, not the prompt, did most
+  of the work.
+- **What's left:** `minimist` ×4, `y18n` ×2, `@angular/compiler` and `express`, in
+  dependencies the lockfile doesn't mark dev-only.
+- **Agreement:** npm rose 0.36 → 0.42 (NodeGoat 0.20 → 0.60, mattermost-webapp 0.60 → 1.00;
+  codimd 0.20 → 0.00 with only 2 package versions ranked).
+- **Noise:** PyPI fell 0.60 → 0.56 entirely from zulip (0.60 → 0.20, ranking 1 package
+  version). The rule can't affect PyPI, since requirements files mark nothing dev-only. So one
+  repo can move 0.4 between runs on noise alone, which is the scale to read the other per-repo
+  changes against.
+- **Unsupported claims fell from 81 to 60** with no change aimed at them; also likely noise.
+
 ## Phase 4 agent eval, submission fix · `2026-11-08-6842988-agent` (kept)
 
 **Change:** two fixes for the 3 repos where the agent never submitted in `2026-10-25-d1057ae-agent`

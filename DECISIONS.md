@@ -499,3 +499,5 @@ The first two attempts at `make agent-eval` stopped early (logs `results/agent-e
 - **Not covered:** frontend libraries (`lodash`, `jquery`), which a lockfile can't tell from server code.
 - **Hypothesis:** fewer false positives on npm with no loss of agreement.
 - **Criteria, against `2026-11-08-6842988-agent`:** all 20 repos submit; at most 13 false positives (the level before the submission fix); mean agreement@5 at least 0.48. Otherwise it's recorded as negative and reverted.
+- **Result** (`2026-11-08-d9f6063-agent`, `results/README.md`): 20/20 submitted, false positives 18 → 8, agreement@5 0.48 → 0.49. All criteria met; **kept**, and this is the agent's reference run. `submit_triage` dropped 40 dev-only findings on 6 repos, so the code check matters more than the prompt. The run also shows the noise floor: zulip, which the rule can't touch, moved 0.60 → 0.20.
+
