@@ -74,17 +74,19 @@ def call(name, **args):
 
 
 def scripted(*turns):
-    """A chat function that plays back one assistant message per call, recording what it saw."""
+    """A chat function that plays back one assistant message per call, recording what it saw. A
+    string turn is text, a dict is a JSON reply, a list is tool calls."""
     seen = []
 
-    def chat(messages, specs):
-        seen.append(([m.copy() for m in messages], [s["name"] for s in specs]))
+    def chat(messages, specs, schema):
+        seen.append(([m.copy() for m in messages], [s["name"] for s in specs], schema))
         turn = turns[len(seen) - 1]
-        message = (
-            {"role": "assistant", "content": turn}
-            if isinstance(turn, str)
-            else {"role": "assistant", "content": "", "tool_calls": turn}
-        )
+        if isinstance(turn, str):
+            message = {"role": "assistant", "content": turn}
+        elif isinstance(turn, dict):
+            message = {"role": "assistant", "content": json.dumps(turn)}
+        else:
+            message = {"role": "assistant", "content": "", "tool_calls": turn}
         return {"message": message, "prompt_eval_count": 100, "eval_count": 10}
 
     chat.seen = seen
@@ -241,15 +243,46 @@ def test_the_step_cap_leaves_only_submit(repo):
     assert result.stopped == "submitted" and result.steps == 5
 
 
-def test_one_reminder_when_the_model_answers_in_text(repo):
+def test_one_reminder_when_the_model_answers_in_text_before_any_findings(repo):
     chat = scripted(
-        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        [call("parse_manifest", path="requirements.txt")],
         "Here is the triage: ...",
         "Done.",
     )
     result = loop.run(repo, None, chat)
     assert chat.seen[2][0][-1]["content"] == "Submit the triage with submit_triage."
     assert result.stopped == "no tool call" and result.triage is None
+
+
+def test_an_empty_reply_after_the_findings_is_asked_again_as_json(repo):
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        "",  # what Ollama returns for a tool call it couldn't parse
+        {"items": [{"finding": "F1", "tier": "fix now", "reason": "CVSS 9.8."}]},
+    )
+    result = loop.run(repo, None, chat)
+    messages, specs, schema = chat.seen[2]
+    assert messages[-1]["content"] == loop.SUBMIT_AS_JSON
+    assert specs == [] and schema == loop.SUBMIT_SCHEMA
+    assert result.stopped == "submitted" and result.steps == 3
+    assert [(t.finding, t.tier) for t in result.triage] == [
+        ("F1", "fix now"),
+        ("F2", "probably safe"),
+    ]
+
+
+def test_json_asks_are_capped(repo):
+    chat = scripted(
+        [call("parse_manifest", path="requirements.txt"), call("osv_query")],
+        "",
+        '{"items": [',  # cut off
+        "not JSON",
+        "",  # then the one reminder, as before
+    )
+    result = loop.run(repo, None, chat)
+    assert [schema is not None for *_, schema in chat.seen] == [False, False, True, True, False]
+    assert chat.seen[4][0][-1]["content"] == "Submit the triage with submit_triage."
+    assert result.stopped == "no tool call"
 
 
 def test_a_package_filter_that_matches_nothing_says_so(repo):

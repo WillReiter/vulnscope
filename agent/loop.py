@@ -3,8 +3,9 @@ agent/tools.py on a repo's manifests and submits a ranked list: fix now, fix soo
 
 The tools keep the run's state (the parsed dependencies and the findings), so the model passes
 names and IDs, never whole dependency lists. A run ends when the model calls `submit_triage`,
-or at the step cap, when it is asked once more to submit with no other tool allowed. Every step
-goes to the trace.
+or at the step cap, when it is asked once more to submit with no other tool allowed. A reply
+with no tool call once the findings are in is asked again for the submission as JSON, with
+decoding constrained to its schema. Every step goes to the trace.
 """
 
 import json
@@ -139,6 +140,12 @@ TOOL_SPECS = [
     },
 ]
 SUBMIT_ONLY = [s for s in TOOL_SPECS if s["name"] == "submit_triage"]
+# A long submit_triage call sometimes can't be parsed by Ollama (posthog's lacked its closing
+# brace), which returns it as an empty reply. Asked again with Ollama's structured output, the
+# reply is decoded against this schema, so it is valid JSON.
+SUBMIT_SCHEMA = SUBMIT_ONLY[0]["parameters"]
+SUBMIT_AS_JSON = "Your reply had no tool call. Give the submit_triage arguments as JSON."
+JSON_ASKS = 2  # a first submission can be sent back once, so up to two
 
 
 # A reason that says a finding is exploited or in KEV, unless the claim is negated.
@@ -460,11 +467,12 @@ def find_manifests(repo: Path) -> list[str]:
 # ---- the model ----
 
 
-Chat = Callable[[list[dict], list[dict]], dict]  # (messages, tool specs) -> Ollama response
+# (messages, tool specs, JSON schema to constrain the reply to, or None) -> Ollama response
+Chat = Callable[[list[dict], list[dict], dict | None], dict]
 
 
 def ollama_chat(model: str, think: bool = False) -> Chat:
-    def chat(messages: list[dict], specs: list[dict]) -> dict:
+    def chat(messages: list[dict], specs: list[dict], schema: dict | None = None) -> dict:
         try:
             resp = httpx.post(
                 f"{OLLAMA_URL}/api/chat",
@@ -472,6 +480,7 @@ def ollama_chat(model: str, think: bool = False) -> Chat:
                     "model": model,
                     "messages": messages,
                     "tools": [{"type": "function", "function": s} for s in specs],
+                    **({"format": schema} if schema else {}),
                     "stream": False,
                     "think": think,
                     "options": {
@@ -526,28 +535,49 @@ def run(
     start = time.monotonic()
     stopped = "no tool call"
     nudged = False
+    json_asks = 0
+    as_json = False  # this turn asks for the submission as schema-constrained JSON
     while True:
         capped = steps >= max_steps
-        if capped:
+        if capped and not as_json:
             messages.append({"role": "user", "content": "Tool limit reached: submit_triage now."})
-        body = chat(messages, SUBMIT_ONLY if capped else TOOL_SPECS)
+        if as_json:
+            body = chat(messages, [], SUBMIT_SCHEMA)
+        else:
+            body = chat(messages, SUBMIT_ONLY if capped else TOOL_SPECS, None)
         message = body["message"]
         tokens_in += body.get("prompt_eval_count", 0)
         tokens_out += body.get("eval_count", 0)
-        messages.append(message)
-        calls = message.get("tool_calls") or []
         trace(
             {
                 "event": "model",
+                "as_json": as_json,
                 "content": message.get("content"),
                 "thinking": message.get("thinking"),
-                "calls": [c["function"] for c in calls],
+                "calls": [c["function"] for c in message.get("tool_calls") or []],
                 "input_tokens": body.get("prompt_eval_count", 0),
                 "output_tokens": body.get("eval_count", 0),
                 "seconds": body.get("total_duration", 0) / 1e9,
             }
         )
+        if as_json:
+            as_json = False
+            try:  # invalid only if cut off at MAX_OUTPUT_TOKENS
+                args = json.loads(message.get("content") or "")
+            except json.JSONDecodeError:
+                args = None
+            if isinstance(args, dict):
+                # Kept in the history as the tool call it stands for.
+                call = {"function": {"name": "submit_triage", "arguments": args}}
+                message = {"role": "assistant", "content": "", "tool_calls": [call]}
+        messages.append(message)
+        calls = message.get("tool_calls") or []
         if not calls:
+            if state.queried and json_asks < JSON_ASKS:
+                json_asks += 1
+                as_json = True
+                messages.append({"role": "user", "content": SUBMIT_AS_JSON})
+                continue
             if nudged or capped:
                 break
             # Small models sometimes write the triage as text; remind once to submit it.
