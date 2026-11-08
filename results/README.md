@@ -33,9 +33,10 @@ least 0.48. All met.
 
 - **False positives fell from 18 to 8, all on npm.** 13 went away (`lodash` ×3, `minimist` ×3,
   `decode-uri-component` ×2, `tar`, `qs`, `jquery`, `jquery-ui`, `@angular/common`) and 3 new
-  ones appeared (`@angular/compiler`, `minimist@1.2.5`, `express`). Some of those removed are
-  frontend libraries, which the rule wasn't aimed at: these apps declare them as
-  devDependencies because a bundler ships them.
+  ones appeared (`@angular/compiler`, `minimist@1.2.5`, `express`). The rule explains most of
+  the removals: NodeGoat's three `lodash` versions, `minimist`, `tar` and `qs` are dev-only in
+  their lockfiles. `@angular/common` (bitwarden-web, not dev-only) and `jquery`/`jquery-ui`
+  went away because the agent picked differently this run, which is noise.
 - **`submit_triage` left out dev-only findings on 6 npm repos** (40 in all, 11 on NodeGoat), so
   the model kept submitting them despite the prompt. The code check, not the prompt, did most
   of the work.
