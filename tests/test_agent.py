@@ -1,3 +1,4 @@
+import dataclasses
 import json
 
 import pytest
@@ -311,6 +312,24 @@ def test_submissions_are_cut_to_the_limit_and_ids_read_leniently(repo, monkeypat
     assert [(t.finding, t.tier, t.ranked) for t in run.triage] == [
         ("F2", "fix soon", True),
         ("F1", "probably safe", False),
+    ]
+
+
+def test_dev_only_findings_are_left_out(repo):
+    run = loop.Run(repo, None)
+    run.parse_manifest("requirements.txt")
+    run.osv_query()
+    run.finding_deps["F2"] = dataclasses.replace(run.finding_deps["F2"], dev=True)
+    out = run.submit_triage(
+        [
+            {"finding": "F2", "tier": "fix now", "reason": "CVSS 5.3."},
+            {"finding": "F1", "tier": "fix now", "reason": "CVSS 9.8."},
+        ]
+    )
+    assert out == {"submitted": 1, "recorded_as_probably_safe": 1, "dev_only_left_out": 1}
+    assert [(t.finding, t.tier, t.ranked) for t in run.triage] == [
+        ("F1", "fix now", True),
+        ("F2", "probably safe", False),
     ]
 
 

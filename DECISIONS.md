@@ -492,3 +492,10 @@ The first two attempts at `make agent-eval` stopped early (logs `results/agent-e
 - **Criteria set before the v2 run:** at least 19 of 20 repos submit, agreement@5 at least 0.40, at most 13 false positives. Result (`2026-11-08-6842988-agent`): 20/20, 0.48, **18**. Kept by the repo owner's decision with the miss recorded, not with a moved target; the extra false positives are dev-only and frontend npm packages in "fix soon", the next thing to fix.
 - **`OLLAMA_URL` moved to `.env`** after a run went to the Mac's Ollama by default; `.env.example` documents it.
 
+
+## 2026-11-08 · Agent tier rules: hypothesis
+
+- **Change:** dev-only dependencies are "probably safe" whatever their KEV, EPSS or severity. The prompt's "fix now" and "fix soon" now require a production dependency (before, a "fix now" case in a dev-only dependency went to "fix soon"), and `submit_triage` leaves out any dev-only finding it's given, reporting the count, since the model doesn't reliably follow prompt limits. Based on the labelling rubric (build and test tooling doesn't run in production), not on the labels: which labelled false positives are dev-flagged wasn't checked first.
+- **Not covered:** frontend libraries (`lodash`, `jquery`), which a lockfile can't tell from server code.
+- **Hypothesis:** fewer false positives on npm with no loss of agreement.
+- **Criteria, against `2026-11-08-6842988-agent`:** all 20 repos submit; at most 13 false positives (the level before the submission fix); mean agreement@5 at least 0.48. Otherwise it's recorded as negative and reverted.

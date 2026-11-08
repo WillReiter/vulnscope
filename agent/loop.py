@@ -41,16 +41,17 @@ SYSTEM_PROMPT = """\
 You triage a software project's vulnerable dependencies into three tiers:
 
 - "fix now": in CISA KEV (exploited in the wild), or high EPSS (0.1 or more: likely to be \
-exploited soon), in a dependency that isn't dev-only.
-- "fix soon": critical or high severity with medium EPSS (0.01 to 0.1), or a "fix now" case \
-in a dev-only dependency.
-- "probably safe": everything else, such as low EPSS (under 0.01) or moderate and low severity.
+exploited soon), in a production dependency.
+- "fix soon": critical or high severity with medium EPSS (0.01 to 0.1), in a production \
+dependency.
+- "probably safe": everything else: any dev-only dependency (build and test tooling doesn't run \
+in production), low EPSS (under 0.01), or moderate and low severity.
 
 Steps: call parse_manifest on each manifest, then osv_query once, then kev_lookup and \
 epss_lookup with no arguments (they cover every finding's CVEs). Then call submit_triage once \
 with at most 15 of the "fix now" and "fix soon" findings, most urgent first, each with a short \
 one-sentence reason. Findings you leave out are recorded as "probably safe", so list only the \
-ones that need action.
+ones that need action, never dev-only ones.
 
 Base every reason on tool results only: severity, CVSS, KEV, EPSS, whether the dependency is \
 direct, transitive or dev-only, and the fix version. Refer to findings by the IDs osv_query \
@@ -373,7 +374,7 @@ class Run:
             raise ToolError("not submitted: run osv_query first")
         # A tool call isn't held to the schema's limits: keep the first MAX_ITEMS, most urgent.
         cut = max(0, len(items) - MAX_ITEMS)
-        triage, errors = [], []
+        triage, errors, dev_only = [], [], 0
         for item in items[:MAX_ITEMS]:
             fid, tier = item.get("finding"), item.get("tier")
             # On parse-server the model wrote "F108 npm/json-schema@0.2.3" as the ID, and
@@ -382,6 +383,10 @@ class Run:
                 fid = m.group()
             if fid not in self.findings:
                 errors.append(f"unknown finding {fid!r}")
+            elif self.finding_deps[fid].dev:
+                # Dev-only findings are probably safe by the tier rules, which the model doesn't
+                # always follow (it ignored the item limit); they are left out, not refused.
+                dev_only += 1
             elif any(t.finding == fid for t in triage):
                 errors.append(f"{fid} listed twice")
             elif tier not in TIERS:
@@ -405,6 +410,8 @@ class Run:
         rest = [fid for fid in self.findings if fid not in placed]
         self.triage = triage + [self.item(fid, "probably safe", "", ranked=False) for fid in rest]
         out = {"submitted": len(triage), "recorded_as_probably_safe": len(rest)}
+        if dev_only:
+            out["dev_only_left_out"] = dev_only
         return {**out, "items_over_the_limit": cut} if cut else out
 
     def check_reason(self, fid: str, reason: str) -> list[str]:
