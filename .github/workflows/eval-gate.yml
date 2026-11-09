@@ -7,7 +7,17 @@ name: eval gate
 
 on:
   pull_request:
-    paths-ignore: ["**.md", "results/**", "OUTLINE.md"]
+    paths: # the Q&A pipeline, as in main-eval.yml
+      - "api/**"
+      - "configs/**"
+      - "ingest/**"
+      - "evals/run.py"
+      - "evals/scoring.py"
+      - "evals/judge.py"
+      - "evals/gate.py"
+      - "evals/data/**"
+      - "pyproject.toml"
+      - "uv.lock"
 
 concurrency:
   group: eval-gate-${{ github.head_ref }}

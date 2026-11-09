@@ -16,7 +16,7 @@
 #                             (RUN=<run-id> to resume or rescore)
 #   make ci-gate              the CI gate: the 200 questions in evals/data/ci.txt, then compare
 #                             with main's scores (results/ci/main.scores.json); ~15 min
-#   make nightly              the full suite on the frozen config, then main's scores for the gate
+#   make main-eval            the full suite on the frozen config, then main's scores for the gate
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
@@ -26,7 +26,7 @@ CI_CONFIG = configs/version-checks.yaml  # the frozen v0.1 pipeline, which CI gu
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval retrieval overnight smoke review sample grade calibrate rejudge rejudge-run test lint \
-	check agent-label agent-eval ci-gate nightly
+	check agent-label agent-eval ci-gate main-eval
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -78,6 +78,6 @@ ci-gate:
 	uv run python -m evals.run --config $(CI_CONFIG) --ids evals/data/ci.txt
 	uv run python -m evals.gate check
 
-nightly:
+main-eval:
 	uv run python -m evals.run --config $(CI_CONFIG)
 	uv run python -m evals.gate export

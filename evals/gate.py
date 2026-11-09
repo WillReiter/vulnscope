@@ -3,25 +3,24 @@ main's latest full run on the same questions.
 
     uv run python -m evals.gate check [<run-id>]    # newest *-ci run if none; exit 1 on a drop
     uv run python -m evals.gate export [<run-id>]   # newest full run if none -> main's scores
-    uv run python -m evals.gate stale               # exit 0 if code changed since main's scores
 
 It fails when correctness (exact match on the auto items) or recall@5 drops by more than
 THRESHOLD. Judge correctness and hallucination are reported, not gated: 40 judge items are too
 few for a 2-point rule on a 1-5 scale.
 
 main's scores live in results/ci/main.scores.json, one small record per item (the full run
-records are gitignored, at 3.5 MB a run). The nightly workflow rewrites it after each full run.
+records are gitignored, at 3.5 MB a run). The main eval workflow rewrites it after each full
+run.
 """
 
 import argparse
 import json
 import os
-import subprocess
 import sys
 from datetime import UTC, datetime
 
 from api import config as pipeline
-from evals.run import RESULTS, ROOT, git_sha
+from evals.run import RESULTS, ROOT
 
 CI_CONFIG = ROOT / "configs" / "version-checks.yaml"  # the frozen v0.1 pipeline
 MAIN_SCORES = RESULTS / "ci" / "main.scores.json"
@@ -125,23 +124,11 @@ def export(run_id: str | None) -> int:
     return 0
 
 
-def stale() -> int:
-    """0 if code (anything outside results/) changed since main's scores were made."""
-    sha = json.loads(MAIN_SCORES.read_text())["sha"].removesuffix("-dirty")
-    diff = subprocess.run(
-        ["git", "diff", "--quiet", sha, "HEAD", "--", ".", ":!results"], cwd=ROOT
-    ).returncode
-    print(f"main's scores are from {sha}; HEAD is {git_sha()}; code changed: {diff != 0}")
-    return 0 if diff else 1
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["check", "export", "stale"])
+    parser.add_argument("command", choices=["check", "export"])
     parser.add_argument("run_id", nargs="?")
     args = parser.parse_args()
-    if args.command == "stale":
-        sys.exit(stale())
     sys.exit(check(args.run_id) if args.command == "check" else export(args.run_id))
 
 

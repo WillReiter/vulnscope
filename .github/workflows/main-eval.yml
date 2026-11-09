@@ -1,0 +1,47 @@
+# The full eval suite on main (about 2 hours on the PC), then main's scores for the eval gate,
+# committed as results/ci/main.scores.json. The outline says nightly, but the runner is a laptop
+# that sleeps with its lid closed, so it runs after a push to main that changes the Q&A pipeline
+# instead (DECISIONS, "CI gate"). Run it by hand from the Actions tab to force one.
+name: main eval
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - "configs/**"
+      - "ingest/**"
+      - "evals/run.py"
+      - "evals/scoring.py"
+      - "evals/judge.py"
+      - "evals/gate.py"
+      - "evals/data/**"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: main-eval # one at a time; a newer push replaces a waiting one
+
+jobs:
+  full:
+    runs-on: [self-hosted, macOS, vulnscope]
+    timeout-minutes: 360
+    env:
+      OLLAMA_URL: http://192.168.1.144:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false # keep the embedding model cache between runs
+      - run: make main-eval
+      - run: |
+          run_id=$(uv run python -c "import json; print(json.load(open('results/ci/main.scores.json'))['run_id'])")
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add results/ci/main.scores.json "results/$run_id.md" "results/$run_id.config.json"
+          git commit -m "main eval: scores from $run_id"
+          git pull --rebase
+          git push
