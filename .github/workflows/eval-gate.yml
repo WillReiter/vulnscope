@@ -1,0 +1,26 @@
+# The eval gate (Phase 4, step 4): the 200 CI questions on every PR, compared with main's
+# latest full run. Fails if correctness or recall@5 falls more than 2 points (evals/gate.py).
+#
+# Runs on the self-hosted runner on the Mac, which has the Postgres with the advisories; the
+# model is qwen3:8b on the PC's Ollama, so it costs nothing. Jobs wait while either is off.
+name: eval gate
+
+on:
+  pull_request:
+    paths-ignore: ["**.md", "results/**", "OUTLINE.md"]
+
+concurrency:
+  group: eval-gate-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: [self-hosted, macOS, vulnscope]
+    timeout-minutes: 90
+    env:
+      OLLAMA_URL: http://192.168.1.144:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false # keep the embedding model cache between runs
+      - run: make ci-gate

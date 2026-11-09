@@ -4,6 +4,7 @@
     uv run python -m evals.run --config configs/x.yaml   # a Phase 3 variant (make eval CONFIG=...)
     uv run python -m evals.run --limit 5           # first 5 items per slice, for a quick check
     uv run python -m evals.run --resume <run-id>   # continue an interrupted run
+    uv run python -m evals.run --ids evals/data/ci.txt   # only these items (the CI gate's)
 
 Each item: retrieve the config's retrieve_k candidates (scored for recall@5/@20 and MRR), answer
 from the top_k as POST /ask does, then score the answer: exact match for auto items, the LLM
@@ -60,13 +61,21 @@ def git_sha() -> str:
     return "nogit"
 
 
-def load_items(sets: list[str], limit: int | None) -> list[dict]:
+def read_ids(path: Path) -> list[str]:
+    """Item IDs from a file, one per line; # starts a comment."""
+    lines = (line.split("#")[0].strip() for line in path.read_text().splitlines())
+    return [line for line in lines if line]
+
+
+def load_items(sets: list[str], limit: int | None, ids: set[str] | None = None) -> list[dict]:
     items = []
     for name in sets:
         rows = [json.loads(line) for line in (DATA / f"{name}.jsonl").read_text().splitlines()]
         per_slice = defaultdict(int)
         for row in rows:
             if row.get("review", {}).get("status") == "dropped":  # see evals/review_judge.py
+                continue
+            if ids is not None and row["id"] not in ids:
                 continue
             if limit and per_slice[row["slice"]] >= limit:
                 continue
@@ -291,10 +300,14 @@ def main() -> None:
     parser.add_argument("--no-judge", action="store_true")
     parser.add_argument("--resume", help="run ID to continue")
     parser.add_argument("--config", default=pipeline.BASELINE, help="pipeline config (YAML)")
+    parser.add_argument("--ids", type=Path, help="file of item IDs to run, e.g. evals/data/ci.txt")
     args = parser.parse_args()
     cfg = pipeline.load(args.config)
+    ids = set(read_ids(args.ids)) if args.ids else None
 
     suffix = "" if cfg.name == "baseline" else f"-{cfg.name}"
+    if args.ids:
+        suffix += f"-{args.ids.stem}"  # 2026-11-08-a367a5e-version-checks-ci
     run_id = args.resume or f"{datetime.now(UTC):%Y-%m-%d}-{git_sha()}{suffix}"
     RESULTS.mkdir(exist_ok=True)
     partial = RESULTS / f"{run_id}.jsonl"
@@ -317,8 +330,11 @@ def main() -> None:
         "ollama_url": rag.OLLAMA_URL,
         "sets": args.sets,
         "limit_per_slice": args.limit,
+        "ids": str(args.ids) if args.ids else None,
     }
-    items = load_items(args.sets.split(","), args.limit)
+    items = load_items(args.sets.split(","), args.limit, ids)
+    if ids is not None and len(items) != len(ids):
+        raise SystemExit(f"{args.ids}: {len(ids) - len(items)} IDs aren't in the sets {args.sets}")
     with psycopg.connect(args.dsn) as conn, partial.open("a") as out:
         lookups = Lookups(conn)
         for n, item in enumerate(items, 1):

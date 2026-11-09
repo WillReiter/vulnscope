@@ -14,15 +14,19 @@
 #   make agent-label          hand-label the agent eval's repos (evals/data/agent_labels.jsonl)
 #   make agent-eval           osv-scanner and the triage agent on the 20 repos, then score
 #                             (RUN=<run-id> to resume or rescore)
+#   make ci-gate              the CI gate: the 200 questions in evals/data/ci.txt, then compare
+#                             with main's scores (results/ci/main.scores.json); ~15 min
+#   make nightly              the full suite on the frozen config, then main's scores for the gate
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
 SETS ?= auto,judge
 CONFIG ?= configs/baseline.yaml
+CI_CONFIG = configs/version-checks.yaml  # the frozen v0.1 pipeline, which CI guards
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval retrieval overnight smoke review sample grade calibrate rejudge rejudge-run test lint \
-	check agent-label agent-eval
+	check agent-label agent-eval ci-gate nightly
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -69,3 +73,11 @@ lint:
 	uv run ruff check . && uv run ruff format --check .
 
 check: lint test
+
+ci-gate:
+	uv run python -m evals.run --config $(CI_CONFIG) --ids evals/data/ci.txt
+	uv run python -m evals.gate check
+
+nightly:
+	uv run python -m evals.run --config $(CI_CONFIG)
+	uv run python -m evals.gate export
