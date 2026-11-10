@@ -8,6 +8,36 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Phase 4 demo deploy · https://willpc.tail0495a.ts.net (PR #2)
+
+**Setup:** the v0.1 pipeline (`configs/version-checks.yaml`) self-hosted on the Windows PC with
+Docker Desktop: Postgres restored from the Mac's dump (`make db-dump`), the API with its page at
+`/`, and Phoenix for traces; `qwen3:8b` on the PC's native Ollama. Tailscale Funnel serves it
+publicly. Limits: one question at a time on the GPU, 3 a minute and 30 a day per visitor. $0.
+Steps in `DEPLOY.md`; reasons in DECISIONS, "Phase 4 step 5".
+
+**Checks, 2026-11-10:**
+
+| check | result |
+|---|---|
+| eval gate on PR #2 (`2026-11-10-065e609-version-checks-ci`) | passed: correctness 0.925 (main 0.919), recall@5 0.987 (0.987), the same as the noise runs, so the spans change no answers |
+| `/health` through the public relay (from the Mac, resolved by public DNS) | 43,091 chunks, as on the Mac |
+| "What CWE is CVE-2021-44906?" through the relay | CWE-1321, cited, in 2.1 s (retrieval 0.45 s, generation 1.7 s) |
+| 4 questions in a minute from one address | 3 answered, the 4th refused with 429 and `Retry-After: 48` |
+| the page from a phone on mobile data | works (the outline's checkpoint) |
+| traces | each question in Phoenix as ask → retrieve, check_versions, generate |
+
+**Not yet confirmed:** that the per-visitor rate limit sees each visitor's own address through
+Funnel. If Funnel doesn't add `X-Forwarded-For`, all visitors share one count of 3 a minute,
+which is stricter, not looser. To check: from a second address, ask within a minute of using up
+the first one's limit.
+
+**Known gap, found while testing:** the version check runs only for the eval's phrasings
+("Is npm package lodash 4.17.20 affected by CVE-…?", "… below version …"). A free-form "Is lodash
+4.17.20 affected by any advisories?" got no check, and the model wrongly put 4.17.20 inside a
+"< 4.17.19" range. The page's examples use the recognised phrasings and say so; a broader parser
+is a pipeline change for after v0.1.
+
 ## Phase 4 CI gate checkpoint · `2026-11-10-b2c240f-version-checks-ci` (PR #1, closed)
 
 **Change:** a test PR that deliberately broke retrieval: `retrieve_hybrid` skipped the exact-ID
