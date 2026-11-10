@@ -281,7 +281,7 @@ def retrieve_hybrid(
     those advisories; named IDs are always included. Each advisory appears once, with its best
     chunk."""
     tables = {"chunks": sql.Identifier(chunks), "search": sql.Identifier(search)}
-    ids = list(dict.fromkeys(ID_PATTERN.findall(question)))
+    ids: list[str] = []  # DELIBERATE BREAK (test PR, don't merge): no exact-ID lookup
     out: list[Source] = []
     if ids:
         hits = conn.execute(EXACT_ID_SQL, {"ids": ids}).fetchall()
