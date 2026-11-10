@@ -20,6 +20,7 @@ from api.config import Config, chunk_tables
 from api.embeddings import MODEL_NAME, OLLAMA_URL, embed_query
 from api.rerank import DEPTH as RERANK_DEPTH
 from api.rerank import rerank
+from api.tracing import KIND, documents, generation, tracer
 
 EFFORT = "medium"
 # Ollama's default context window is too small for five advisories plus the system prompt. The
@@ -474,7 +475,12 @@ def answer(
     """Generate an answer from already-retrieved sources (the eval harness retrieves more than
     it passes on, to score recall@20) and any computed version check."""
     t0 = time.perf_counter()
-    gen = generate(build_prompt(question, sources, facts), cfg, answer_model(question, facts, cfg))
+    prompt = build_prompt(question, sources, facts)
+    with tracer.start_as_current_span("generate", attributes={KIND: "LLM"}) as span:
+        gen = generate(prompt, cfg, answer_model(question, facts, cfg))
+        span.set_attributes(
+            generation(gen.model, prompt, gen.text, gen.input_tokens, gen.output_tokens)
+        )
     generation_ms = round((time.perf_counter() - t0) * 1000)
 
     citations = list(dict.fromkeys(ID_PATTERN.findall(gen.text or "")))
@@ -496,8 +502,17 @@ def answer(
 
 
 def ask(conn: psycopg.Connection, question: str, cfg: Config, k: int | None = None) -> Answer:
-    t0 = time.perf_counter()
-    sources = retrieve(conn, question, k or cfg.top_k, cfg)
-    facts = check_versions(conn, question, cfg)
-    sources = with_checked(conn, question, sources, facts, cfg)
-    return answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000), facts)
+    with tracer.start_as_current_span("ask", attributes={KIND: "CHAIN"}) as span:
+        span.set_attributes({"input.value": question, "pipeline": cfg.name})
+        t0 = time.perf_counter()
+        with tracer.start_as_current_span("retrieve", attributes={KIND: "RETRIEVER"}) as step:
+            step.set_attribute("input.value", question)
+            sources = retrieve(conn, question, k or cfg.top_k, cfg)
+            step.set_attributes(documents(sources))
+        with tracer.start_as_current_span("check_versions", attributes={KIND: "TOOL"}) as step:
+            facts = check_versions(conn, question, cfg)
+            sources = with_checked(conn, question, sources, facts, cfg)
+            step.set_attribute("output.value", facts_block(facts) if facts else "(none)")
+        result = answer(question, sources, cfg, round((time.perf_counter() - t0) * 1000), facts)
+        span.set_attribute("output.value", result.answer or "(refused)")
+        return result

@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: vulnscope
       POSTGRES_DB: vulnscope
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"  # this machine only
     volumes:
       - pgdata:/var/lib/postgresql/data
       # Runs only when the data volume is first created; rerun by hand after schema changes.
@@ -20,5 +20,40 @@ services:
       timeout: 3s
       retries: 30
 
+  # The demo (Phase 4, step 5): docker compose --profile demo up -d --build. Runs on the PC,
+  # next to Ollama; Tailscale Funnel serves port 8000 publicly. See DEPLOY.md.
+  api:
+    profiles: [demo]
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://vulnscope:vulnscope@db:5432/vulnscope
+      VULNSCOPE_CONFIG: configs/version-checks.yaml  # v0.1
+      OLLAMA_URL: ${DEMO_OLLAMA_URL:-http://host.docker.internal:11434}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://phoenix:6006/v1/traces
+      MAX_CONCURRENT: 1   # one question at a time on the GPU
+      MAX_WAITING: 4
+      RATE_PER_MINUTE: 3  # per visitor
+      RATE_PER_DAY: 30
+      MAX_K: 10
+      DAILY_TOKEN_CAP: 500000  # the spend cap; counts only with llm_provider: anthropic
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8000}:8000"  # reached through Tailscale Funnel, not the LAN
+    restart: unless-stopped
+
+  phoenix:
+    profiles: [demo]
+    image: arizephoenix/phoenix:version-20.27.0
+    environment:
+      PHOENIX_WORKING_DIR: /data
+    volumes:
+      - phoenix:/data
+    ports:
+      - "127.0.0.1:6006:6006"  # trace UI, this machine only
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  phoenix:
