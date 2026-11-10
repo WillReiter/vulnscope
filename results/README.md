@@ -8,6 +8,28 @@ corrections go here.
 Phase 3 adds an experiments table below the baseline: change, metric before, metric after,
 latency and cost delta.
 
+## Phase 4 CI gate checkpoint · `2026-11-10-b2c240f-version-checks-ci` (PR #1, closed)
+
+**Change:** a test PR that deliberately broke retrieval: `retrieve_hybrid` skipped the exact-ID
+lookup, so advisories named in a question weren't put first. Not merged. Run 2026-11-10 by the
+eval gate workflow on the self-hosted Mac runner, 200 questions from `evals/data/ci.txt`, about
+17 minutes, $0.
+
+**Expected, set before the run:** the gate fails on recall@5; `check` passes. Both as expected.
+
+| metric | main (`2026-10-22-64dc494`) | broken PR | change |
+|---|---|---|---|
+| correctness (gated) | 0.919 | 0.887 | -0.032 |
+| recall@5 (gated) | 0.987 | 0.669 | -0.318 |
+| judge correctness | 4.875 | 2.8 | -2.075 |
+| hallucinated | 0.0 | 0.0 | 0 |
+
+Both gated metrics fell past the 2-point limit. Correctness fell only 3 points, probably because
+120 of the 160 auto items are version questions, which get computed checks (not checked per
+slice). On
+unchanged code two runs of the same 200 questions gave identical answers (DECISIONS, "the CI
+gate"), so the threshold is well clear of the noise.
+
 ## Phase 4 agent eval, tier rules · `2026-11-08-d9f6063-agent` (kept)
 
 **Change:** dev-only dependencies are "probably safe" whatever their KEV, EPSS or severity: the
