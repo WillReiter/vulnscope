@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VulnScope</title>
+<style>
+  :root {
+    --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --line: #e7e5e4;
+    --card: #ffffff; --accent: #b45309; --accent-fg: #ffffff; --error: #b91c1c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1917; --fg: #f5f5f4; --muted: #a8a29e; --line: #44403c;
+      --card: #292524; --accent: #f59e0b; --accent-fg: #1c1917; --error: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .lede { color: var(--muted); margin: 0 0 24px; }
+  form { display: flex; gap: 8px; }
+  textarea {
+    flex: 1; min-height: 3.2em; resize: vertical; padding: 10px 12px; font: inherit;
+    color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  }
+  button {
+    padding: 0 18px; font: inherit; font-weight: 600; border: 0; border-radius: 8px;
+    background: var(--accent); color: var(--accent-fg); cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: wait; }
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 28px; }
+  .examples button {
+    padding: 4px 10px; font-size: 0.85rem; font-weight: 400; background: transparent;
+    color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px;
+  }
+  .answer { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .answer a, .sources a { color: var(--accent); }
+  .meta { color: var(--muted); font-size: 0.85rem; margin-top: 12px; }
+  .error { color: var(--error); }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: var(--muted); }
+  .sources li { margin: 8px 0; }
+  .sources p { margin: 2px 0 0; color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+  .check { white-space: pre-wrap; font-size: 0.85rem; color: var(--muted); }
+  footer { margin-top: 40px; color: var(--muted); font-size: 0.8rem; }
+  @media (max-width: 520px) { form { flex-direction: column; } button[type=submit] { padding: 10px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>VulnScope</h1>
+  <p class="lede">Questions about npm and PyPI security advisories, answered from GHSA and OSV
+    with citations. Version questions phrased like the examples (“npm package <i>name</i>
+    <i>version</i>”, “below version”) are checked by code against the affected ranges; other
+    phrasings are left to the model.</p>
+
+  <form id="ask">
+    <textarea id="q" maxlength="2000" required
+      placeholder="Is npm package lodash 4.17.20 affected by CVE-2021-23337?"></textarea>
+    <button type="submit" id="go">Ask</button>
+  </form>
+  <div class="examples" id="examples"></div>
+
+  <div id="out"></div>
+
+  <footer>Answers come from a local model (qwen3:8b) on a home GPU, so a question can take
+    up to a minute and there are per-visitor limits. Always check the cited advisories.</footer>
+</main>
+<script>
+  const EXAMPLES = [
+    "Is npm package lodash 4.17.20 affected by CVE-2021-23337?",
+    "Which advisories affect PyPI package jinja2 below version 3.1.4?",
+    "What CWE is CVE-2021-44906?",
+    "How does prototype pollution in minimist work?",
+  ];
+  const ID = /\b(GHSA(?:-[0-9a-z]{4}){3}|PYSEC-\d{4}-\d+|CVE-\d{4}-\d{4,}|OSV-\d{4}-\d+)\b/g;
+  const $ = (id) => document.getElementById(id);
+
+  function escape(text) {
+    return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  }
+  function linked(text) {
+    return escape(text).replace(ID, (id) =>
+      `<a href="https://osv.dev/vulnerability/${id}" target="_blank" rel="noopener">${id}</a>`);
+  }
+
+  for (const q of EXAMPLES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = q;
+    b.onclick = () => { $("q").value = q; $("ask").requestSubmit(); };
+    $("examples").append(b);
+  }
+
+  $("ask").onsubmit = async (event) => {
+    event.preventDefault();
+    const question = $("q").value.trim();
+    if (!question) return;
+    $("go").disabled = true;
+    $("out").innerHTML = `<div class="card meta">Thinking… (up to a minute)</div>`;
+    try {
+      const resp = await fetch("ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const detail = typeof body.detail === "string" ? body.detail : `error ${resp.status}`;
+        $("out").innerHTML = `<div class="card error">${escape(detail)}</div>`;
+        return;
+      }
+      render(body);
+    } catch (e) {
+      $("out").innerHTML = `<div class="card error">Couldn't reach the server.</div>`;
+    } finally {
+      $("go").disabled = false;
+    }
+  };
+
+  function render(a) {
+    const text = a.refused ? "The model declined to answer." : a.answer || "";
+    const sources = a.sources.map((s) => `<li>${linked(s.advisory_id)}
+      <p>${escape(s.content.slice(0, 220))}${s.content.length > 220 ? "…" : ""}</p></li>`);
+    const check = a.facts ? `<details><summary>Version check (computed)</summary>
+      <p class="check">${linked(a.facts.text)}</p></details>` : "";
+    const secs = (a.latency_ms.total / 1000).toFixed(1);
+    $("out").innerHTML = `<div class="card">
+      <div class="answer">${linked(text)}</div>
+      <div class="meta">${escape(a.model)} · ${secs} s ·
+        ${a.usage.input_tokens + a.usage.output_tokens} tokens</div>
+      ${check}
+      <details><summary>${a.sources.length} retrieved advisories</summary>
+        <ol class="sources">${sources.join("")}</ol></details>
+    </div>`;
+  }
+</script>
+</body>
+</html>

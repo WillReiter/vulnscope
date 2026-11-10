@@ -17,6 +17,8 @@
 #   make ci-gate              the CI gate: the 200 questions in evals/data/ci.txt, then compare
 #                             with main's scores (results/ci/main.scores.json); ~15 min
 #   make main-eval            the full suite on the frozen config, then main's scores for the gate
+#   make db-dump              the database to data/vulnscope.dump, to restore on the demo PC
+#                             (DEPLOY.md)
 
 export PATH := /usr/bin:/opt/homebrew/bin:$(PATH)  # the git and brew in /usr/local are broken here
 
@@ -26,7 +28,7 @@ CI_CONFIG = configs/version-checks.yaml  # the frozen v0.1 pipeline, which CI gu
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval retrieval overnight smoke review sample grade calibrate rejudge rejudge-run test lint \
-	check agent-label agent-eval ci-gate main-eval
+	check agent-label agent-eval ci-gate main-eval db-dump
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -81,3 +83,6 @@ ci-gate:
 main-eval:
 	uv run python -m evals.run --config $(CI_CONFIG)
 	uv run python -m evals.gate export
+
+db-dump:
+	docker compose exec -T db pg_dump -U vulnscope -d vulnscope -Fc -Z 6 > data/vulnscope.dump
