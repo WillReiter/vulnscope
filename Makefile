@@ -17,6 +17,8 @@
 #   make ci-gate              the CI gate: the 200 questions in evals/data/ci.txt, then compare
 #                             with main's scores (results/ci/main.scores.json); ~15 min
 #   make main-eval            the full suite on the frozen config, then main's scores for the gate
+#   make data                 download the advisories and build what v0.1 searches (~1-2 h)
+#   make serve                the API and its page on :8000, with the v0.1 pipeline
 #   make db-dump              the database to data/vulnscope.dump, to restore on the demo PC
 #                             (DEPLOY.md)
 
@@ -28,7 +30,7 @@ CI_CONFIG = configs/version-checks.yaml  # the frozen v0.1 pipeline, which CI gu
 EVAL_ARGS = --config $(CONFIG) --sets $(SETS) $(if $(LIMIT),--limit $(LIMIT)) $(if $(RESUME),--resume $(RESUME))
 
 .PHONY: eval retrieval overnight smoke review sample grade calibrate rejudge rejudge-run test lint \
-	check agent-label agent-eval ci-gate main-eval db-dump
+	check agent-label agent-eval ci-gate main-eval data serve db-dump
 
 eval:
 	uv run python -m evals.run $(EVAL_ARGS)
@@ -83,6 +85,16 @@ ci-gate:
 main-eval:
 	uv run python -m evals.run --config $(CI_CONFIG)
 	uv run python -m evals.gate export
+
+data:
+	ingest/fetch.sh
+	uv run python -m ingest --ghsa data/advisory-database --osv data/osv/npm.zip data/osv/PyPI.zip
+	uv run python -m ingest.embed --chunking fixed-size
+	uv run python -m ingest.fts --chunking fixed-size
+	uv run python -m ingest.threat
+
+serve:
+	VULNSCOPE_CONFIG=$(CI_CONFIG) uv run uvicorn api.main:app --port 8000
 
 db-dump:
 	docker compose exec -T db pg_dump -U vulnscope -d vulnscope -Fc -Z 6 > data/vulnscope.dump
