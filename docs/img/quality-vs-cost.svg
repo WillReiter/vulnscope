@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" width="760" height="440" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Exact match against generation seconds per correct answer for each pipeline config">
+<rect width="760" height="440" fill="#fcfcfb"/>
+<text x="72" y="28" font-size="17" font-weight="600" fill="#0b0b0b">Better answers got cheaper, not dearer</text>
+<text x="72" y="48" font-size="13" fill="#52514e">2,000 auto-graded questions, qwen3:8b on one PC. Cost is GPU seconds of</text>
+<text x="72" y="66" font-size="13" fill="#52514e">generation per correct answer, on a log scale.</text>
+<line x1="72" x2="720" y1="376.0" y2="376.0" stroke="#e6e5e0" stroke-width="1"/>
+<text x="62" y="380.0" font-size="12" text-anchor="end" fill="#8a8984">0.2</text>
+<line x1="72" x2="720" y1="303.0" y2="303.0" stroke="#e6e5e0" stroke-width="1"/>
+<text x="62" y="307.0" font-size="12" text-anchor="end" fill="#8a8984">0.4</text>
+<line x1="72" x2="720" y1="230.0" y2="230.0" stroke="#e6e5e0" stroke-width="1"/>
+<text x="62" y="234.0" font-size="12" text-anchor="end" fill="#8a8984">0.6</text>
+<line x1="72" x2="720" y1="157.0" y2="157.0" stroke="#e6e5e0" stroke-width="1"/>
+<text x="62" y="161.0" font-size="12" text-anchor="end" fill="#8a8984">0.8</text>
+<line x1="72" x2="720" y1="84.0" y2="84.0" stroke="#e6e5e0" stroke-width="1"/>
+<text x="62" y="88.0" font-size="12" text-anchor="end" fill="#8a8984">1.0</text>
+<line x1="189.7" x2="189.7" y1="84" y2="376" stroke="#e6e5e0" stroke-width="1"/>
+<text x="189.7" y="394" font-size="12" text-anchor="middle" fill="#8a8984">2 s</text>
+<line x1="400.7" x2="400.7" y1="84" y2="376" stroke="#e6e5e0" stroke-width="1"/>
+<text x="400.7" y="394" font-size="12" text-anchor="middle" fill="#8a8984">5 s</text>
+<line x1="560.4" x2="560.4" y1="84" y2="376" stroke="#e6e5e0" stroke-width="1"/>
+<text x="560.4" y="394" font-size="12" text-anchor="middle" fill="#8a8984">10 s</text>
+<line x1="720.0" x2="720.0" y1="84" y2="376" stroke="#e6e5e0" stroke-width="1"/>
+<text x="720.0" y="394" font-size="12" text-anchor="middle" fill="#8a8984">20 s</text>
+<text x="396.0" y="422" font-size="12" text-anchor="middle" fill="#52514e">generation seconds per correct answer (lower is cheaper)</text>
+<text transform="translate(20 230.0) rotate(-90)" font-size="12" text-anchor="middle" fill="#52514e">exact match</text>
+<polyline points="606.3,330.4 420.6,239.9 253.6,219.1 174.2,111.0" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="606.3" cy="330.4" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="602.3" y="354.4" font-size="12" text-anchor="end" fill="#0b0b0b">1 · hybrid retrieval<tspan fill="#52514e"> · 0.33, 12.2 s</tspan></text>
+<circle cx="420.6" cy="239.9" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="428.6" y="227.9" font-size="12" text-anchor="start" fill="#0b0b0b">2a · chunk headers<tspan fill="#52514e"> · 0.57, 5.5 s</tspan></text>
+<circle cx="253.6" cy="219.1" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="247.6" y="243.1" font-size="12" text-anchor="end" fill="#0b0b0b">2b · windows + package filter</text><text x="247.6" y="259.1" font-size="12" text-anchor="end" fill="#52514e">0.63, 2.6 s</text>
+<circle cx="174.2" cy="111.0" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="186.2" y="99.0" font-size="12" text-anchor="start" fill="#0b0b0b">5 · version checks (v0.1)<tspan fill="#52514e"> · 0.93, 1.9 s</tspan></text>
+<circle cx="130.9" cy="108.8" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="142.9" y="134.8" font-size="12" text-anchor="start" fill="#0b0b0b">6 · route to 4B model (reverted)<tspan fill="#52514e"> · 0.93, 1.6 s</tspan></text>
+<rect x="478" y="88" width="242" height="48" fill="#fcfcfb"/>
+<line x1="490" x2="508" y1="102" y2="102" stroke="#2a78d6" stroke-width="2"/>
+<circle cx="499" cy="102" r="5" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="516" y="106" font-size="12" fill="#52514e">kept, in the order they were added</text>
+<circle cx="499" cy="124" r="5" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="516" y="128" font-size="12" fill="#52514e">reverted</text>
+</svg>

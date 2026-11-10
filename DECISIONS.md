@@ -528,3 +528,10 @@ The first two attempts at `make agent-eval` stopped early (logs `results/agent-e
 - **The agent's headline is the honest one:** it beats osv-scanner (0.49 vs 0.41 agreement, 8 vs 26 false positives) but loses to a fixed sort of the same signals (0.68, 4), which is biased upwards because the labels were edited from it.
 - **"Run it locally in three commands"** is `docker compose up -d db`, `make data` and `make serve`, two new Makefile targets that build only what v0.1 searches (fixed-size chunks and their full-text index, plus KEV and EPSS). It says a fresh download is a newer snapshot than the one measured.
 - **The demo GIF is left as a TODO** until it's recorded from the live site.
+
+## 2026-11-10 · Phase 5 step 2: the blog post (`docs/blog-post.md`)
+
+- **The lead is the baseline's 0.00 recall@5 on the 500 CWE questions**, all 500 of which it answered with a decline: the failure didn't show in the answers, only in the eval.
+- **"NVD vs GHSA conflicts" became GHSA vs PYSEC.** The outline names NVD, but the corpus never loaded NVD (GHSA and OSV only, see "Ingest"). The real conflict is between duplicate records: of 6,898 PYSEC/GHSA pairs for the same CVE and package, 2,152 (31%) give different affected ranges, and 352 share no fix version (counted 2026-11-10 on the v0.1 snapshot). The version check already shows a disagreement rather than resolving it, and the post says so, along with the limitation that the eval skipped these cases (see "Auto-graded eval set").
+- **The chart is quality against cost on the PC's full runs only** (`e22fa83-hybrid`, `75152b7-enriched`, `2de6645-fixed-size`, `64dc494-version-checks`, `11d2d6b-routing-4b`), with cost as generation seconds per correct auto-graded answer, the measure experiment 6 used. The baseline and the first hybrid run were generated on the Mac and aren't comparable. The SVG is drawn by hand from those numbers (`docs/img/quality-vs-cost.svg`); its data table is in the post.
+- **The post is Markdown in the repo** so it can be pasted into any blog platform; publishing it is the repo owner's step.
